@@ -129,8 +129,11 @@ explicitly.
 - Ship regenerates the Compose files and `docker/ship/` templates. Add changes
   in `docker-compose.override.yml` for development or
   `docker-compose.production.override.yml` for production.
-- `.env` and `.env.production` hold local and production settings.
-  Regeneration keeps existing values. Use `build.publicEnv` for public build
+- `ship init` lists changes in `.env`, `.env.example`, `.env.production`, and
+  `.env.production.example`. It preserves custom settings and credentials,
+  refreshes generated service connections, and removes unused generated
+  defaults. The example files use blank placeholders for private values.
+  Use `build.publicEnv` for public build
   inputs and `.ship-secrets/NAME` with `build.secrets` for temporary BuildKit
   secrets. When enabled, `build.npmrc` uses `.ship-secrets/npmrc`.
 - `ship check` validates configuration offline. Add `--compose` to validate

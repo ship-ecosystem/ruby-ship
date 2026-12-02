@@ -48,8 +48,9 @@ module Ship
       data.delete("externalNetwork") if data.key?("externalNetwork") && Array(data["externalNetwork"]).empty?
       config = Config.new(@root, data)
       project = Project.new(config)
-      changes = project.regenerate(write_config: true)
-      summary(project, changes)
+      environment = {}
+      changes = project.regenerate(write_config: true, environment_report: environment)
+      summary(project, changes, environment)
     end
 
     private
@@ -188,7 +189,7 @@ module Ship
       end
     end
 
-    def summary(project, changes)
+    def summary(project, changes, environment)
       term = @terminal
       term.title("Ruby Ship")
       term.status("Project configured")
@@ -208,13 +209,15 @@ module Ship
         term.section("Processes")
         term.table(project.config.processes.keys.map { |name| [name, "Enabled", :ok] })
       end
-      term.section("Files")
-      if changes.empty?
+      term.section("Project files")
+      generated = changes.reject { |file, _| EnvironmentFiles::FILES.key?(file) }
+      if generated.empty?
         term.status("All generated files are current.", :muted)
       else
-        term.table(changes.map { |file, action| [file, action, action == "Created" ? :ok : :warning] })
+        term.table(generated.map { |file, action| [file, action, action == "Created" ? :ok : :warning] })
       end
-      unless project.production.settings.select { |_, setting| setting["required"] }.empty?
+      environment_summary(environment, changes)
+      if environment.fetch(".env.production").any? { |_, value, purpose, _| value == "—" && purpose.end_with?(" · Required") }
         term.status("Set production credentials in .env.production before deployment.", :warning)
       end
       term.section("Next steps")
@@ -226,6 +229,24 @@ module Ship
       next_steps.concat([["ship check", "Validate your configuration"], ["ship logs --follow", "Watch the service logs"]])
       term.table(next_steps)
       0
+    end
+
+    def environment_summary(environment, changes)
+      @terminal.section("Environment files")
+      colors = { "Added" => :ok, "Updated" => :warning, "Removed" => :error, "Unchanged" => :muted }
+      EnvironmentFiles::FILES.each do |filename, purpose|
+        state = changes.fetch(filename, "Unchanged")
+        @terminal.output.puts
+        @terminal.output.puts("  #{@terminal.paint(filename, :title)}  #{purpose}  #{@terminal.paint(state, state == 'Created' ? :ok : colors.fetch(state))}")
+        rows = environment.fetch(filename)
+        if rows.empty?
+          @terminal.output.puts("  #{@terminal.paint('No settings', :muted)}")
+        else
+          @terminal.grid(%w[Setting Value Source Status], rows.map do |key, value, source, status|
+            [[key, :key], [value, :value], [source, :muted], [status, colors.fetch(status)]]
+          end)
+        end
+      end
     end
   end
 end

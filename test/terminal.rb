@@ -77,6 +77,9 @@ Dir.mktmpdir("ruby-ship-terminal-") do |root|
     writer.write("\r")
     summary = see.call("Next steps")
     raise "Expected a styled summary." unless summary.include?("\e[")
+    raise "Expected four environment tables with styled key statuses." unless
+      %w[.env .env.example .env.production .env.production.example].all? { |file| summary.include?("\e[96m#{file}\e[0m") } &&
+      summary.include?("\e[32mAdded")
     _, status = Process.wait2(pid)
     raise "Interactive setup failed (#{status.exitstatus})." unless status.success?
   end

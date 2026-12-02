@@ -36,6 +36,32 @@ module Ship
       end
     end
 
+    def grid(headings, rows)
+      widths = headings.each_index.map { |index| ([headings[index].length] + rows.map { |row| row[index].first.length }).max }
+      if output.tty?
+        _, columns = output.winsize
+        available = columns - 2 * headings.length
+        while columns.positive? && widths.sum > available
+          index = widths.each_index.max_by { |i| widths[i] - headings[i].length }
+          break if widths[index] <= headings[index].length
+
+          widths[index] -= 1
+        end
+      end
+      [headings.map { |heading| [heading, :heading] }, *rows].each do |row|
+        columns = row.each_with_index.map do |(value, _), index|
+          value.chars.each_slice(widths[index]).map(&:join)
+        end
+        columns.map(&:length).max.times do |line|
+          cells = row.each_index.map do |index|
+            value = columns[index].fetch(line, "")
+            paint(index == widths.length - 1 ? value : value.ljust(widths[index]), row[index].last)
+          end
+          output.puts("  #{cells.join('  ').rstrip}")
+        end
+      end
+    end
+
     def section(text)
       output.puts
       output.puts(paint(text, :heading))

@@ -72,6 +72,65 @@ Dir.mktmpdir("ruby-ship-rails-adapter-") do |root|
   end
 end
 
+Dir.mktmpdir("ruby-ship-environment-reconcile-") do |root|
+  FileUtils.cp_r(Dir.glob(File.join(__dir__, "fixtures/rack/*")), root)
+  config = {
+    "services" => { "database" => "postgres", "testing" => "selenium" },
+    "additionalServices" => [{ "group" => "database", "service" => "clickhouse", "name" => "warehouse" }]
+  }
+  project = Ship::Project.new(Ship::Config.new(root, config))
+  File.write(project.path(".env.example"), "# Application template\r\nEXPORTABLE_SETTING=sample\r\n")
+  first = {}
+  project.regenerate(environment_report: first)
+  assert("Every environment file needs its own report") { first.keys == Ship::EnvironmentFiles::FILES.keys }
+  assert("A fresh development env should be seeded from its example") do
+    File.read(project.path(".env")).include?("EXPORTABLE_SETTING=sample\r\n")
+  end
+  assert("Private files must be created with private permissions") { File.stat(project.path(".env")).mode & 0o777 == 0o600 }
+
+  local = project.path(".env")
+  content = File.read(local).sub(/^WAREHOUSE_CLICKHOUSE_HOST=.*\r$/, "export WAREHOUSE_CLICKHOUSE_HOST=\"clickhouse-warehouse\" # keep this comment\r")
+  File.write(local, content + "CUSTOM_TOKEN=my-private-dev-value\r\nMULTILINE='keep\r\nIN_STRING=literal\r\nlast'\r\n")
+  production = project.path(".env.production")
+  File.open(production, "a") do |file|
+    file.puts("CYPRESS_BASE_URL=http://legacy-test # old comment")
+    file.puts("CUSTOM_SECRET=my-private-production-value")
+  end
+  config["serviceNames"] = { "clickhouse-warehouse" => "renamed-warehouse" }
+  config["services"].delete("testing")
+  project = Ship::Project.new(Ship::Config.new(root, config))
+  report = {}
+  project.regenerate(environment_report: report)
+  data = File.read(local)
+  assert("Managed hostnames must track renames while preserving comments and line endings") do
+    data.include?("export WAREHOUSE_CLICKHOUSE_HOST=\"renamed-warehouse\" # keep this comment\r\n")
+  end
+  assert("Reconciliation must preserve custom assignments and multiline values") do
+    data.include?("CUSTOM_TOKEN=my-private-dev-value\r\n") &&
+      data.include?("MULTILINE='keep\r\nIN_STRING=literal\r\nlast'\r\n")
+  end
+  assert("Removed development-only values must leave production without losing inline comments") do
+    content = File.read(production)
+    !content.include?("CYPRESS_BASE_URL") && content.include?("# old comment")
+  end
+  assert("Environment tables must report each kind of per-key change") do
+    {
+      ".env" => { "WAREHOUSE_CLICKHOUSE_HOST" => "Updated", "CUSTOM_TOKEN" => "Unchanged", "SELENIUM_REMOTE_URL" => "Removed" },
+      ".env.example" => { "CUSTOM_TOKEN" => "Added" }, ".env.production" => { "CYPRESS_BASE_URL" => "Removed" }
+    }.all? do |file, expected|
+      actual = report.fetch(file).to_h { |key, _, _, status| [key, status] }
+      expected.all? { |key, status| actual[key] == status }
+    end
+  end
+  assert("Custom keys and credentials must stay private") do
+    templates = %w[.env.example .env.production.example].map { |file| File.read(project.path(file)) }.join
+    text = templates + report.inspect
+    templates.include?("CUSTOM_TOKEN=") && templates.include?("CUSTOM_SECRET=") &&
+      !text.include?("my-private-") && !templates.include?("IN_STRING=")
+  end
+  assert("A repeat of environment reconciliation must leave the files current") { project.regenerate.empty? }
+end
+
 contracts = JSON.parse(File.read(File.join(Ship::Config::ROOT, "schema/service-environment.json")))
 contracts.each do |key, keys|
   group = Ship::Services::CATALOG.fetch(key).fetch("group")

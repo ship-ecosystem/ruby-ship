@@ -1,12 +1,13 @@
 require "fileutils"
 require "tempfile"
 require_relative "compose"
+require_relative "environment_files"
 
 module Ship
   class Project
     GENERATED = %w[ship.json docker-compose.generated.yml docker-compose.production.generated.yml].freeze
     SOURCE = File.join(Config::ROOT, "templates")
-    IGNORE = %w[/.env /.env.production /.ship-secrets/ /.ruby-ship.lock /dist/ship/].freeze
+    IGNORE = %w[/.env /.env.* !/.env.example !/.env.production.example /.ship-secrets/ /.ruby-ship.lock /dist/ship/].freeze
     DOCKER_IGNORE = %w[.git .env .env.* **/.env **/.env.* .ship-secrets **/.ship-secrets
                        .npmrc **/.npmrc .bundle vendor/bundle node_modules tmp log storage/*.sqlite3*
                        config/master.key config/credentials/*.key dist/ship .ruby-ship.lock].freeze
@@ -44,7 +45,7 @@ module Ship
       problems
     end
 
-    def regenerate(write_config: false)
+    def regenerate(write_config: false, environment_report: nil)
       issues = check
       raise Error, issues.join("\n") unless issues.empty?
 
@@ -67,11 +68,9 @@ module Ship
             update("docker/ship/#{key}/#{file}", File.binread(File.join(SOURCE, key, file)), changes)
           end
         end
-        [development, production].each do |compose|
-          update(compose.filename, compose.yaml, changes)
-          update_env(compose.env_file, compose.settings, changes, example: false)
-          update_env("#{compose.env_file}.example", compose.settings, changes, example: true)
-        end
+        report = EnvironmentFiles.new(self).write(changes)
+        environment_report&.merge!(report)
+        [development, production].each { |compose| update(compose.filename, compose.yaml, changes) }
       end
       changes
     end
@@ -126,24 +125,6 @@ module Ship
       return if missing.empty?
 
       update(relative, [old.rstrip, "# Ruby Ship", *missing, ""].reject.with_index { |line, index| index.zero? && line.empty? }.join("\n"), changes)
-    end
-
-    def update_env(relative, settings, changes, example:)
-      old = File.file?(path(relative)) ? File.read(path(relative)) : ""
-      known = old.scan(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/).flatten
-      missing = settings.keys.sort - known
-      return if missing.empty? && File.file?(path(relative))
-
-      lines = missing.map do |key|
-        setting = settings.fetch(key)
-        value = setting["required"] ? "" : setting["value"]
-        value = "" if value.include?("${") || value.include?("\n")
-        value = "'#{value.gsub("'", "\\\\'")}'" unless value.empty?
-        "#{key}=#{value}"
-      end
-      addition = ["# Ruby Ship settings", *lines, ""].join("\n")
-      contents = old.empty? ? addition : "#{old.chomp}\n\n#{addition}"
-      update(relative, contents, changes, example ? 0o644 : 0o600)
     end
 
     def package_manager

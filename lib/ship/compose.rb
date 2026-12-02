@@ -23,9 +23,9 @@ module Ship
 
     def filename = production ? "docker-compose.production.generated.yml" : "docker-compose.generated.yml"
 
-    def settings
+    def settings(source = model)
       result = {}
-      YAML.dump(model).scan(ENV_VAR) do |braced, operator, default, shorthand|
+      YAML.dump(source).scan(ENV_VAR) do |braced, operator, default, shorthand|
         key = braced || shorthand
         current = result[key]
         if operator&.end_with?("?")
