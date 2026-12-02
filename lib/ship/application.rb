@@ -20,9 +20,7 @@ module Ship
       requested = declared.empty? ? locked || "3.4" : declared
       branch = requested[/\A\d+\.\d+/]
       @ruby = RUBY_PATCHES[branch]
-      if @ruby && /\A\d+\.\d+\.\d+\z/.match?(requested) && Gem::Version.new(requested) > Gem::Version.new(@ruby)
-        @ruby = requested
-      end
+      @ruby = requested if @ruby && /\A\d+\.\d+\.\d+\z/.match?(requested)
     end
 
     def framework
@@ -50,7 +48,7 @@ module Ship
       issues << "Unknown framework #{framework}." unless FRAMEWORKS.key?(framework)
       issues << "Unknown server #{config.server}." unless SERVERS.key?(config.server)
       issues << "Set up a config.ru Rack entry point." unless file?("config.ru")
-      issues << "The Rails Rails adapter requires bin/rails and config/application.rb.".sub("Rails Rails", "Rails") if framework == "rails" && !(file?("bin/rails") && file?("config/application.rb"))
+      issues << "The Rails adapter requires bin/rails and config/application.rb." if framework == "rails" && !(file?("bin/rails") && file?("config/application.rb"))
       %w[hanami sinatra roda].each do |name|
         issues << "Check that the #{name} gem is in Gemfile.lock." if framework == name && !gem?(name)
       end
@@ -66,12 +64,16 @@ module Ship
       return ["bundle", "exec", "falcon", "serve", "--bind", "http://0.0.0.0:#{port}"] if config.server == "falcon"
 
       puma = ["bundle", "exec", "puma", "-b", "tcp://0.0.0.0:#{port}", "config.ru"]
-      return ["bundle", "exec", "thrust", *puma] if production && config.server == "thruster"
+      if production && config.server == "thruster"
+        return ["bundle", "exec", "thrust", "bundle", "exec", "puma", "-b", "tcp://127.0.0.1:#{thruster_target}", "config.ru"]
+      end
       return ["bundle", "exec", "ruby", "bin/rails", "server", "-b", "0.0.0.0", "-p", port] if !production && framework == "rails"
       return ["bundle", "exec", "hanami", "server", "--host", "0.0.0.0", "--port", port] if !production && framework == "hanami"
 
       puma
     end
+
+    def thruster_target = config.port == 3001 ? 3002 : 3001
 
     def console
       commands = { "bundle" => ["bundle"], "ruby" => ["bundle", "exec", "ruby"],

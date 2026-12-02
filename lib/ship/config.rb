@@ -10,6 +10,7 @@ module Ship
     NAME = /\A[a-z][a-z0-9]*(?:[-_][a-z0-9]+)*\z/
     NETWORK = /\A[A-Za-z0-9][A-Za-z0-9_.-]*\z/
     PORT = /\A[A-Za-z0-9][A-Za-z0-9_.-]*:([1-9][0-9]{0,4})(?:\/(?:udp|sctp))?\z/
+    ENV_NAME = /\A[A-Za-z_][A-Za-z0-9_]*\z/
     KEYS = %w[$schema name framework server port services additionalServices serviceNames
               externalNetwork publishPorts portPublishing extensions siloImage hostUser deployCommands
               processes mongodbMode node nodeAssets build packageManager packageManagerVersion].freeze
@@ -104,6 +105,14 @@ module Ship
       problems << "mongodbMode must be standalone or replica-set." if data.key?("mongodbMode") && !%w[standalone replica-set].include?(data["mongodbMode"])
       problems << "siloImage must be standard or distroless." if data.key?("siloImage") && !%w[standard distroless].include?(data["siloImage"])
       problems << "node must be a Node.js major version." if data.key?("node") && !(data["node"].is_a?(String) && /\A[1-9][0-9]*\z/.match?(data["node"]))
+      if data.key?("packageManager") && !%w[npm pnpm yarn bun].include?(data["packageManager"])
+        problems << "packageManager must be npm, pnpm, yarn, or bun."
+      end
+      if data.key?("packageManagerVersion") && !(data["packageManagerVersion"].is_a?(String) &&
+          /\A\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?\z/.match?(data["packageManagerVersion"]))
+        problems << "packageManagerVersion must be a pinned version."
+      end
+      problems << "build must contain valid publicEnv, secrets, and npmrc settings." if data.key?("build") && !valid_build?(data["build"])
       problems << "$schema must be a string." if data.key?("$schema") && !data["$schema"].is_a?(String)
       raise Error, problems.join("\n") unless problems.empty?
     end
@@ -115,6 +124,18 @@ module Ship
     end
 
     def valid_port?(value) = value.is_a?(Integer) && (1..65535).cover?(value)
+
+    def valid_build?(build)
+      return false unless build.is_a?(Hash) && (build.keys - %w[publicEnv secrets npmrc]).empty?
+
+      public_env = build.fetch("publicEnv", {})
+      secrets = build.fetch("secrets", [])
+      public_env.is_a?(Hash) && public_env.all? { |key, value| ENV_NAME.match?(key) && value.is_a?(String) && !value.include?("\0") } &&
+        secrets.is_a?(Array) && secrets.uniq == secrets && secrets.all? do |key|
+          key.is_a?(String) && ENV_NAME.match?(key) && key != "ship_npmrc" &&
+            !/\A(?:VITE_|NEXT_PUBLIC_|NUXT_PUBLIC_|PUBLIC_|GATSBY_|REACT_APP_)/.match?(key)
+        end && [true, false].include?(build.fetch("npmrc", false))
+    end
 
     def valid_command?(command)
       elements = command.is_a?(Array) ? command : [command]
@@ -131,8 +152,8 @@ module Ship
       http = value["http"]
       http.is_a?(Hash) && (http.keys - %w[port role health urlSetting]).empty? && valid_port?(http["port"]) &&
         http["role"].is_a?(String) && !http["role"].empty? &&
-        (!http["health"] || (http["health"].is_a?(String) && http["health"].start_with?("/"))) &&
-        (!http["urlSetting"] || (http["urlSetting"].is_a?(String) && /\A[A-Za-z_][A-Za-z0-9_]*\z/.match?(http["urlSetting"])))
+        (http["health"].nil? || (http["health"].is_a?(String) && http["health"].start_with?("/"))) &&
+        (http["urlSetting"].nil? || (http["urlSetting"].is_a?(String) && ENV_NAME.match?(http["urlSetting"])))
     end
   end
 end
