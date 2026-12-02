@@ -1706,5 +1706,78 @@
         "exec clickhouse-client --host 127.0.0.1 --database \"$CLICKHOUSE_DB\" --user \"$CLICKHOUSE_USER\" --password \"$CLICKHOUSE_PASSWORD\""
       ]
     }
+  },
+  "anycable": {
+    "group": "broadcasting",
+    "label": "AnyCable (Action Cable)",
+    "named": false,
+    "development": {
+      "compose": {
+        "image": "anycable/anycable-go:1.6.21",
+        "expose": [
+          8080
+        ],
+        "environment": {
+          "ANYCABLE_HOST": "0.0.0.0",
+          "ANYCABLE_PORT": "8080",
+          "ANYCABLE_RPC_HOST": "http://SHIP_APP_HOST:SHIP_APP_PORT/_anycable",
+          "ANYCABLE_HTTP_RPC_SECRET": "${ANYCABLE_SECRET:-ship-development-anycable-secret}",
+          "ANYCABLE_SECRET": "${ANYCABLE_SECRET:-ship-development-anycable-secret}",
+          "ANYCABLE_ALLOWED_ORIGINS": "${ANYCABLE_ALLOWED_ORIGINS:-localhost,127.0.0.1}",
+          "ANYCABLE_BROADCAST_ADAPTER": "http",
+          "ANYCABLE_HTTP_BROADCAST_PORT": "8080"
+        }
+      },
+      "environment": {
+        "ANYCABLE_HTTP_RPC_SECRET": "${ANYCABLE_SECRET:-ship-development-anycable-secret}",
+        "ANYCABLE_SECRET": "${ANYCABLE_SECRET:-ship-development-anycable-secret}",
+        "ANYCABLE_BROADCAST_ADAPTER": "http",
+        "ANYCABLE_HTTP_BROADCAST_URL": "http://shiphostname:8080/_broadcast",
+        "ANYCABLE_URL": "${ANYCABLE_URL:-ws://localhost:8080/cable}",
+        "ANYCABLE_HTTP_RPC_MOUNT_PATH": "/_anycable"
+      },
+      "http": [
+        {
+          "port": 8080,
+          "role": "websocket",
+          "health": "/health",
+          "urlSetting": "ANYCABLE_URL"
+        }
+      ]
+    },
+    "production": {
+      "compose": {
+        "image": "anycable/anycable-go:1.6.21",
+        "expose": [
+          8080
+        ],
+        "environment": {
+          "ANYCABLE_HOST": "0.0.0.0",
+          "ANYCABLE_PORT": "8080",
+          "ANYCABLE_RPC_HOST": "http://SHIP_APP_HOST:SHIP_APP_PORT/_anycable",
+          "ANYCABLE_HTTP_RPC_SECRET": "${ANYCABLE_SECRET:?Set ANYCABLE_SECRET in .env.production}",
+          "ANYCABLE_SECRET": "${ANYCABLE_SECRET:?Set ANYCABLE_SECRET in .env.production}",
+          "ANYCABLE_ALLOWED_ORIGINS": "${ANYCABLE_ALLOWED_ORIGINS:?Set ANYCABLE_ALLOWED_ORIGINS in .env.production}",
+          "ANYCABLE_BROADCAST_ADAPTER": "http",
+          "ANYCABLE_HTTP_BROADCAST_PORT": "8080"
+        }
+      },
+      "environment": {
+        "ANYCABLE_HTTP_RPC_SECRET": "${ANYCABLE_SECRET:?Set ANYCABLE_SECRET in .env.production}",
+        "ANYCABLE_SECRET": "${ANYCABLE_SECRET:?Set ANYCABLE_SECRET in .env.production}",
+        "ANYCABLE_BROADCAST_ADAPTER": "http",
+        "ANYCABLE_HTTP_BROADCAST_URL": "http://shiphostname:8080/_broadcast",
+        "ANYCABLE_URL": "${ANYCABLE_URL:?Set ANYCABLE_URL in .env.production}",
+        "ANYCABLE_HTTP_RPC_MOUNT_PATH": "/_anycable"
+      },
+      "http": [
+        {
+          "port": 8080,
+          "role": "websocket",
+          "health": "/health",
+          "urlSetting": "ANYCABLE_URL"
+        }
+      ]
+    }
   }
 }

@@ -277,7 +277,7 @@ module Ship
                    "required" => required, "referenced" => referenced.map { |name, _, _, shorthand| name || shorthand }.uniq.sort },
         "deploy" => deploy, "requires" => { "networks" => networks },
         "console" => { "service" => app, "user" => "ship", "shell" => ["sh"], "commands" => @project.app.console }
-      }
+      }.tap { |manifest| manifest["extensions"] = @project.services.extensions.metadata if @project.services.extensions.metadata }
     end
 
     def write_deploy(stage, deploy)

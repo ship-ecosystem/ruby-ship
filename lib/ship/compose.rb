@@ -5,7 +5,7 @@ module Ship
   class Compose
     ENV_VAR = /(?<!\$)\$\{([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-+?])([^}]*))?\}|(?<!\$)\$([A-Za-z_][A-Za-z0-9_]*)/
     DEFAULT_HTTP = { "mailpit" => [8025], "rabbitmq" => [15672], "selenium" => [4444],
-                     "meilisearch" => [7700], "centrifugo" => [8000], "mercure" => [80], "node" => [5173] }.freeze
+                     "meilisearch" => [7700], "centrifugo" => [8000], "mercure" => [80], "anycable" => [8080], "node" => [5173] }.freeze
     attr_reader :app, :config, :services, :http, :model, :env_file, :production, :roles
 
     def initialize(app, services, production: false)
@@ -73,7 +73,7 @@ module Ship
       port_entries(stack).each do |service, port, protocol|
         binding = { "target" => port, "protocol" => protocol }
         binding["host_ip"] = "127.0.0.1" unless production
-        published = service == config.app && port == config.port ? "\${APP_PORT:-#{port}}" : "0"
+        published = published_port(service, port)
         stack.fetch(service)["ports"] ||= []
         stack.fetch(service)["ports"] << binding.merge("published" => published)
       end
@@ -103,7 +103,7 @@ module Ship
         end
       elsif config.data.dig("build", "npmrc")
         compose["secrets"] = { "ship_npmrc" => { "file" => "./.ship-secrets/npmrc" } }
-        infrastructure.values.select { |service| service["image"]&.start_with?("node:") }.each do |node|
+        infrastructure.values.select { |service| service.dig("build", "dockerfile") == "docker/ship/node/Dockerfile" }.each do |node|
           node["secrets"] = ["ship_npmrc"]
           node["environment"]["NPM_CONFIG_USERCONFIG"] = "/run/secrets/ship_npmrc"
         end
@@ -118,6 +118,10 @@ module Ship
       environment["APP_URL"] = production ? '${APP_URL:-}' : "\${APP_URL:-http://localhost:#{config.port}}"
       environment["SHIP_DATABASE"] = config.services["database"] if config.services.key?("database")
       @models.each_value { |data| environment.merge!(data.fetch("environment", {})) }
+      if config.processes.key?("sidekiq")
+        redis = environment["SIDEKIQ_REDIS_URL"] || environment["REDIS_URL"]
+        environment["SIDEKIQ_REDIS_URL"] = '$' + "{SIDEKIQ_REDIS_URL:-#{redis}}" if redis
+      end
       public_build = config.data.dig("build", "publicEnv") || {}
       environment.merge!(public_build.transform_values { |value| value.gsub("$", "$$") }) unless production
 
@@ -151,11 +155,26 @@ module Ship
 
     def node_service
       {
-        "image" => "node:#{config.data.fetch('node', '24')}-bookworm-slim", "init" => true,
+        "image" => "#{config.name}-ruby-ship-node:development", "init" => true,
+        "build" => { "context" => ".", "dockerfile" => "docker/ship/node/Dockerfile", "args" => dev_user },
         "working_dir" => "/app", "volumes" => [".:/app", "node_modules:/app/node_modules"],
         "command" => ["sleep", "infinity"],
         "environment" => { "VITE_PORT" => "5173" }.merge((config.data.dig("build", "publicEnv") || {}).transform_values { |value| value.gsub("$", "$$") })
       }
+    end
+
+    def published_port(service, port)
+      return '$' + "{APP_PORT:-#{port}}" if service == config.app && port == config.port
+
+      entry = services.instances.find { |instance| instance.host == service }
+      default_port = { "anycable" => 8080, "centrifugo" => 8001, "mercure" => 8002, "node" => 5173 }
+      if entry && DEFAULT_HTTP.fetch(entry.key, []).include?(port) && default_port.key?(entry.key)
+        variable = "#{entry.prefix}#{entry.key.upcase}_PORT"
+        variable = "VITE_PORT" if entry.key == "node"
+        return '$' + "{#{variable}:-#{entry.name ? 0 : default_port.fetch(entry.key)}}"
+      end
+
+      "0"
     end
 
     def port_entries(stack)

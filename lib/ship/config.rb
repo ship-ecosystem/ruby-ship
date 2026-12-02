@@ -109,7 +109,7 @@ module Ship
         problems << "packageManager must be npm, pnpm, yarn, or bun."
       end
       if data.key?("packageManagerVersion") && !(data["packageManagerVersion"].is_a?(String) &&
-          /\A\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?\z/.match?(data["packageManagerVersion"]))
+          /\A(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\z/.match?(data["packageManagerVersion"]))
         problems << "packageManagerVersion must be a pinned version."
       end
       problems << "build must contain valid publicEnv, secrets, and npmrc settings." if data.key?("build") && !valid_build?(data["build"])

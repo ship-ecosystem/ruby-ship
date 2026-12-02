@@ -114,9 +114,9 @@ module Ship
     end
 
     def init(args)
-      options = { config: {}, services: {}, additional: [], remove: [] }
+      options = { config: {}, services: {}, additional: [], remove: [], processes: {}, remove_processes: [] }
       parser = OptionParser.new do |cli|
-        cli.on("--defaults") { options[:defaults] = true }
+        cli.on("-n", "--defaults", "--no-interaction") { options[:defaults] = true }
         cli.on("--force") { options[:force] = true }
         %w[framework server name node].each { |key| cli.on("--#{key} VALUE", String) { |value| options[:config][key] = value } }
         cli.on("--port NUMBER", Integer) { |value| options[:config]["port"] = value }
@@ -124,6 +124,7 @@ module Ship
         cli.on("--[no-]host-user") { |value| options[:config]["hostUser"] = value }
         cli.on("--[no-]publish-ports") { |value| options[:config]["publishPorts"] = value }
         cli.on("--external-network NAMES", Array) { |value| options[:config]["externalNetwork"] = value unless value.empty? }
+        cli.on("--no-network") { options[:clear_networks] = true }
         cli.on("--mongodb-mode MODE", String) { |value| options[:config]["mongodbMode"] = value }
         cli.on("--silo-image IMAGE", String) { |value| options[:config]["siloImage"] = value }
         Services::GROUPS.keys.each do |group|
@@ -140,6 +141,15 @@ module Ship
           options[:additional] << { "group" => group, "service" => key, "name" => name }
         end
         cli.on("--remove INSTANCE", String) { |value| options[:remove] << value }
+        cli.on("--process NAME=COMMAND", String) do |value|
+          name, command = value.split("=", 2)
+          raise Error, "--process needs NAME=COMMAND." unless command
+
+          options[:processes][name] = command
+        end
+        cli.on("--remove-process NAME", String) { |value| options[:remove_processes] << value }
+        cli.on("--deploy-command COMMAND", String) { |value| (options[:deploy] ||= []) << value }
+        cli.on("--no-deploy-commands") { options[:deploy] = [] }
       end
       parser.parse!(args)
       raise Error, "Unexpected setup arguments #{args.join(' ')}." unless args.empty?
@@ -261,10 +271,16 @@ module Ship
 
     def frontend(command, args)
       entry = project.services.instances.find { |service| service.key == "node" }
-      raise Error, "Select Node.js with ship init --frontend node." unless entry
+      raise Error, "Select Node.js with ship init --frontend node." unless entry || project.app.node?
 
       prepare
-      docker.compose("run", "--rm", *tty, entry.host, command, *args)
+      service = entry ? entry.host : project.config.app
+      running, _, ok = docker.read_compose("ps", "--status", "running", "-q", service)
+      if ok && !running.strip.empty?
+        docker.compose("exec", *tty, service, command, *args)
+      else
+        docker.compose("run", "--rm", *tty, service, command, *args)
+      end
     end
 
     def package_manager(args)

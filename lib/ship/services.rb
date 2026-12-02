@@ -48,8 +48,10 @@ module Ship
       def substitute(value, config)
         case value
         when String
-          value.gsub("SHIPSEED_", prefix).gsub("shiphostname", host).gsub("#{key}-shipseed", resource)
-               .gsub("ship-app.test:8000", "ship-app.test:#{config.port}")
+          substitutions = { "SHIPSEED_" => prefix, "shiphostname" => host, "#{key}-shipseed" => resource,
+                            "ship-app.test:8000" => "ship-app.test:#{config.port}", "SHIP_APP_HOST" => config.app,
+                            "SHIP_APP_PORT" => config.port.to_s }
+          value.gsub(Regexp.union(substitutions.keys)) { |token| substitutions.fetch(token) }
         when Hash
           value.to_h { |key, entry| [substitute(key, config), substitute(entry, config)] }
         when Array
@@ -60,9 +62,11 @@ module Ship
       end
     end
 
-    attr_reader :instances
+    attr_reader :instances, :catalog, :extensions
 
     def initialize(config)
+      @extensions = Extensions.new(config)
+      @catalog = CATALOG.merge(extensions.services)
       @instances = config.services.map { |group, key| instance(config, group, key) }
       @instances += config.instances.map do |entry|
         instance(config, entry.fetch("group"), entry.fetch("service"), entry.fetch("name"))
@@ -86,7 +90,7 @@ module Ship
     private
 
     def instance(config, group, key, name = nil)
-      definition = CATALOG[key]
+      definition = catalog[key]
       raise Error, "Unknown provider #{key.inspect} for #{group}." unless definition && definition["group"] == group
       raise Error, "#{definition['label']} does not support named instances." if name && !definition["named"]
 

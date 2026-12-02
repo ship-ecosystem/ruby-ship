@@ -35,6 +35,9 @@ module Ship
       end
       problems << "Node asset builds require package.json." if app.node? && !app.file?("package.json")
       problems << "SQLite was selected. Add sqlite3 to Gemfile and update Gemfile.lock." if app.sqlite? && !app.gem?("sqlite3")
+      if config.services["broadcasting"] == "anycable" && !(app.framework == "rails" && (app.gem?("anycable-rails") || app.gem?("anycable-rails-core")))
+        problems << "AnyCable requires a Rails application with anycable-rails or anycable-rails-core in Gemfile.lock."
+      end
       problems
     end
 
@@ -50,6 +53,7 @@ module Ship
         update("ship.json", JSON.pretty_generate(config.data) + "\n", changes) if write_config
         update("docker/ship/Dockerfile", dockerfile, changes)
         update("docker/ship/entrypoint.rb", File.read(File.join(SOURCE, "entrypoint.rb")), changes)
+        update("docker/ship/node/Dockerfile", node_dockerfile, changes) if config.services["frontend"] == "node"
         services.instances.map(&:key).uniq.intersection(%w[garage mongodb]).each do |key|
           Dir.children(File.join(SOURCE, key)).sort.each do |file|
             update("docker/ship/#{key}/#{file}", File.binread(File.join(SOURCE, key, file)), changes)
@@ -84,6 +88,20 @@ module Ship
     end
 
     private
+
+    def node_dockerfile
+      <<~DOCKER
+        FROM node:#{config.data.fetch('node', '24')}-bookworm-slim
+        ARG SHIP_UID=1000
+        ARG SHIP_GID=1000
+        RUN usermod --uid 2001 node && groupmod --gid 2001 node \\
+            && (getent group "$SHIP_GID" >/dev/null || groupadd --gid "$SHIP_GID" ship) \\
+            && useradd --no-log-init --non-unique --uid "$SHIP_UID" --gid "$SHIP_GID" --create-home ship \\
+            && mkdir -p /app/node_modules && chown -R "$SHIP_UID:$SHIP_GID" /app
+        #{install_package_manager}WORKDIR /app
+        USER ship
+      DOCKER
+    end
 
     def update(relative, contents, changes, permissions = 0o644)
       file = path(relative)
@@ -126,6 +144,19 @@ module Ship
       end || "npm"
     end
 
+    def install_package_manager
+      version = config.data["packageManagerVersion"]
+      tool = package_manager
+      if tool == "yarn" && version && !version.start_with?("1.")
+        return "RUN npm install --global corepack && corepack enable && corepack install --global yarn@#{version}\n"
+      end
+      version ||= { "yarn" => "1.22.22", "pnpm" => "10" }[tool]
+      return "" if tool == "npm" && version.nil?
+
+      flags = tool == "yarn" ? " --force" : ""
+      "RUN npm install --global#{flags} #{tool}#{version ? "@#{version}" : ''}\n"
+    end
+
     def dockerfile
       node = app.node?
       manager = package_manager
@@ -135,11 +166,6 @@ module Ship
         "yarn" => version&.start_with?("1.") ? "yarn install --frozen-lockfile" : "yarn install --immutable",
         "bun" => "bun install --frozen-lockfile"
       }.fetch(manager)
-      install_manager = case manager
-      when "npm" then version ? "RUN npm install --global npm@#{version}\n" : ""
-      when "bun" then "RUN npm install --global bun#{version ? "@#{version}" : ''}\n"
-      else "RUN npm install --global #{manager}@#{version || (manager == 'yarn' ? '1.22.22' : '10')}\n"
-      end
       install = "yarn install --frozen-lockfile" if manager == "yarn" && !version
       public_names = config.data.fetch("build", {}).fetch("publicEnv", {}).keys
       secret_names = config.data.fetch("build", {}).fetch("secrets", [])
@@ -162,7 +188,8 @@ module Ship
       asset_steps << "#{run} bundle exec vite build" if app.gem?("vite_rails") && !app.assets? && node
       architecture = "ruby:#{app.ruby}-slim-bookworm"
       prefix = node ? "FROM node:#{config.data.fetch('node', '24')}-bookworm-slim AS ship-node\n" : ""
-      node_copy = node ? "COPY --from=ship-node /usr/local/ /usr/local/\n#{install_manager}" : ""
+      node_copy = node ? "COPY --from=ship-node /usr/local/ /usr/local/\n#{install_package_manager}" : ""
+      node_cleanup = node ? "RUN rm -rf /app/node_modules\n" : ""
       sqlite = app.sqlite? ? " sqlite3" : ""
       <<~DOCKER
         # syntax=docker/dockerfile:1.14
@@ -188,6 +215,7 @@ module Ship
         COPY --chown=ship . .
         USER ship
         RUN bundle install
+        ENV BUNDLE_FROZEN=false
 
         FROM base AS production-build
         #{node_copy}ENV BUNDLE_WITHOUT=development:test #{app.env_name}=production
@@ -196,6 +224,7 @@ module Ship
         RUN bundle install && rm -rf /usr/local/bundle/cache
         #{public_names.map { |name| "ARG #{name}" }.join("\n")}
         #{asset_steps.join("\n")}
+        #{node_cleanup}
 
         FROM #{architecture} AS production
         RUN apt-get update && apt-get upgrade -y \\
