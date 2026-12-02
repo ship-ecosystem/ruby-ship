@@ -1,31 +1,24 @@
 # Ruby Ship
 
+[![Ruby Ship CI](https://github.com/ship-ecosystem/ruby-ship/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/ship-ecosystem/ruby-ship/actions/workflows/ci.yml)
+
 Set up a Docker development environment for a Ruby app and export production
 releases that follow the shared [Ship specification](https://github.com/ship-ecosystem/spec).
 
-## Try it locally
+## Quick start
 
 Ruby Ship requires Ruby 3.3 or later on the host and Docker Engine with the
 Compose plugin. The app needs a `Gemfile`, a `Gemfile.lock`, and a `config.ru`.
 
-From your app directory, run the package directly from its checkout:
+Build and install the gem from this repository:
 
 ```sh
-ruby ~/Dev/ship/com.ship.ruby/exe/ship init
-```
-
-To install the local gem and use the `ship` executable:
-
-```sh
-cd ~/Dev/ship/com.ship.ruby
+git clone https://github.com/ship-ecosystem/ruby-ship.git
+cd ruby-ship
 gem build ruby-ship.gemspec
 gem install --user-install ruby-ship-0.1.0.gem
 export PATH="$(ruby -rrubygems -e 'print Gem.user_dir')/bin:$PATH"
 ```
-
-If you also use Ship for PHP, Python, or JavaScript, the direct source command
-chooses Ruby Ship for that invocation. All Ship packages use `ship` as the
-executable name.
 
 Then, from your app directory:
 
@@ -34,6 +27,10 @@ ship init
 ship up
 ship logs --follow
 ```
+
+All Ship packages use the `ship` executable name. If you have another Ship
+package installed, run `ruby /path/to/ruby-ship/exe/ship init` from your app
+directory to select Ruby Ship explicitly.
 
 Use the arrow keys and Enter in the setup dialog. Press Space to toggle service
 categories and published ports, Ctrl+U to go back, or Ctrl+C to cancel.
