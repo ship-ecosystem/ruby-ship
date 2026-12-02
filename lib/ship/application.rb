@@ -35,6 +35,7 @@ module Ship
 
     def gem?(name) = gems.include?(name)
     def sqlite? = config.services["database"] == "sqlite"
+    def anycable_available? = framework == "rails" && (gem?("anycable-rails") || gem?("anycable-rails-core"))
     def assets? = framework == "rails" && (gem?("propshaft") || gem?("sprockets-rails"))
     def node? = config.data.fetch("nodeAssets", file?("package.json") && (gem?("jsbundling-rails") || gem?("cssbundling-rails") || gem?("vite_rails")))
     def health_path

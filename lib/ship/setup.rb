@@ -16,6 +16,7 @@ module Ship
       @data["deployCommands"] = options[:deploy] if options.key?(:deploy)
       @data.delete("externalNetwork") if options[:clear_networks]
       detected = Application.new(Config.new(root, data))
+      @application = detected
       data["framework"] ||= detected.framework
       data["server"] ||= detected.gem?("puma") || !detected.gem?("falcon") ? "puma" : "falcon"
       data["nodeAssets"] = detected.node? unless data.key?("nodeAssets") || !detected.node?
@@ -67,10 +68,7 @@ module Ship
       groups.each do |group, label|
         next if @options[:services].key?(group)
 
-        providers = @catalog.filter_map { |key, info| [key, info["label"]] if info["group"] == group && (key != "anycable" || data["framework"] == "rails") }
-        next if providers.empty?
-
-        prompts << [label, [[nil, "None"], *providers], -> { data["services"][group] }, ->(selected) {
+        prompts << [label, -> { service_options(group) }, -> { data["services"][group] }, ->(selected) {
           selected ? data["services"][group] = selected : data["services"].delete(group)
         }]
       end
@@ -85,6 +83,15 @@ module Ship
           ->(value) { value.empty? || value.split(",", -1).all? { |name| Config::NETWORK.match?(name.strip) } }]
       end
       prompts
+    end
+
+    def service_options(group)
+      providers = @catalog.filter_map do |key, info|
+        next if info["group"] != group || (key == "anycable" && !@application.anycable_available?)
+
+        [key, info["label"]]
+      end
+      [[nil, "None"], *providers]
     end
 
     def walk(prompts)

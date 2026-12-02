@@ -9,6 +9,8 @@ executive = File.expand_path("../exe/ship", __dir__)
 
 Dir.mktmpdir("ruby-ship-terminal-") do |root|
   FileUtils.cp_r(Dir.glob(File.join(__dir__, "fixtures/rack/*")), root)
+  FileUtils.mkdir_p([File.join(root, "bin"), File.join(root, "config")])
+  FileUtils.touch([File.join(root, "bin/rails"), File.join(root, "config/application.rb")])
   PTY.spawn({ "TERM" => "xterm-256color", "NO_COLOR" => nil }, RbConfig.ruby, executive, "-C", root, "init") do |reader, writer, pid|
     reader.winsize = [24, 100]
     buffer = +""
@@ -37,7 +39,15 @@ Dir.mktmpdir("ruby-ship-terminal-") do |root|
     raise "Back did not restore the selected ClickHouse option." unless screen.include?("\e[96mClickHouse")
 
     writer.write("\r")
-    %w[Cache Message Local Object Search Real-time Browser Frontend].each do |label|
+    %w[Cache Message Local Object Search].each do |label|
+      see.call(label)
+      writer.write("\r")
+    end
+    screen = see.call("Real-time messaging")
+    raise "Rails without an AnyCable gem must only offer compatible real-time providers." if screen.include?("AnyCable") ||
+      !screen.include?("None") || !screen.include?("Centrifugo") || !screen.include?("Mercure")
+    writer.write("\r")
+    %w[Browser Frontend].each do |label|
       see.call(label)
       writer.write("\r")
     end
@@ -51,6 +61,7 @@ Dir.mktmpdir("ruby-ship-terminal-") do |root|
   end
 
   config = JSON.parse(File.read(File.join(root, "ship.json")))
+  raise "Rails was not detected." unless config["framework"] == "rails"
   raise "Analytics selection was not saved." unless config.dig("services", "analytics") == "clickhouse"
   raise "Empty network was saved." if config.key?("externalNetwork")
 end

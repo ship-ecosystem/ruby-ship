@@ -35,7 +35,7 @@ module Ship
       end
       problems << "Node asset builds require package.json." if app.node? && !app.file?("package.json")
       problems << "SQLite was selected. Add sqlite3 to Gemfile and update Gemfile.lock." if app.sqlite? && !app.gem?("sqlite3")
-      if config.services["broadcasting"] == "anycable" && !(app.framework == "rails" && (app.gem?("anycable-rails") || app.gem?("anycable-rails-core")))
+      if config.services["broadcasting"] == "anycable" && !app.anycable_available?
         problems << "AnyCable requires a Rails application with anycable-rails or anycable-rails-core in Gemfile.lock."
       end
       problems
