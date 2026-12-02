@@ -255,8 +255,8 @@ module Ship
       roles = @project.production.roles
       services = model.fetch("services").to_h do |name, entry|
         volumes = entry.fetch("volumes", []).filter_map do |volume|
-          source = volume.is_a?(Hash) ? volume["source"] : volume.split(":", 2).first
-          source if model.fetch("volumes", {}).key?(source)
+          volume_name = volume.is_a?(Hash) ? volume["source"] : volume.split(":", 2).first
+          volume_name if model.fetch("volumes", {}).key?(volume_name)
         end.uniq.sort
         health = entry["healthcheck"]
         [name, { "role" => roles.fetch(name, "infrastructure"), "image" => entry["image"],
