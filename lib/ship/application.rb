@@ -7,6 +7,9 @@ module Ship
     FRAMEWORKS = { "rails" => "Ruby on Rails", "hanami" => "Hanami", "sinatra" => "Sinatra",
                    "roda" => "Roda", "rack" => "Generic Rack" }.freeze
     SERVERS = { "puma" => "Puma", "thruster" => "Puma with Thruster", "falcon" => "Falcon" }.freeze
+    ENTRYPOINT = ["ruby", "/usr/local/bin/ship-entrypoint"].freeze
+    RAILS_DATABASE_GEMS = { "postgres" => "pg", "mysql" => "mysql2", "mariadb" => "mysql2",
+                            "sqlserver" => "activerecord-sqlserver-adapter" }.freeze
 
     attr_reader :config, :lockfile, :gems, :bundler, :ruby
 
@@ -45,6 +48,17 @@ module Ship
       "/#{route.delete_prefix('/')}" if route
     end
     def env_name = framework == "rails" ? "RAILS_ENV" : framework == "hanami" ? "HANAMI_ENV" : "RACK_ENV"
+
+    def missing_database_gem(provider)
+      return unless framework == "rails" && gem?("activerecord") && file?("config/database.yml")
+
+      adapter = RAILS_DATABASE_GEMS[provider]
+      adapter if adapter && !gem?(adapter)
+    end
+
+    def exec_command(command)
+      framework == "rails" ? [*ENTRYPOINT, *command] : command
+    end
 
     def problems
       issues = []

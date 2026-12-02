@@ -53,6 +53,25 @@ Dir.mktmpdir("ruby-ship-") do |root|
   end
 end
 
+Dir.mktmpdir("ruby-ship-rails-adapter-") do |root|
+  FileUtils.cp_r(Dir.glob(File.join(__dir__, "fixtures/rack/*")), root)
+  FileUtils.mkdir_p([File.join(root, "bin"), File.join(root, "config")])
+  FileUtils.touch([File.join(root, "bin/rails"), File.join(root, "config/application.rb"), File.join(root, "config/database.yml")])
+  lockfile = File.join(root, "Gemfile.lock")
+  locked = File.read(lockfile).sub("  specs:\n", "  specs:\n    activerecord (8.1.0)\n")
+  File.write(lockfile, locked)
+  config = Ship::Config.new(root, "services" => { "database" => "postgres" })
+  project = Ship::Project.new(config)
+  assert("Rails must diagnose a missing PostgreSQL adapter before building") { project.check.any? { |message| message.include?("bundle add pg") } }
+  File.write(lockfile, locked.sub("  specs:\n", "  specs:\n    pg (1.7.0-x86_64-linux)\n"))
+  project = Ship::Project.new(config)
+  assert("Rails should accept a platform-specific pg gem in the lockfile") { project.check.empty? }
+  command = %w[bundle exec rails db:prepare]
+  assert("Rails commands in a running container need the same environment as startup") do
+    project.app.exec_command(command) == [*Ship::Application::ENTRYPOINT, *command]
+  end
+end
+
 contracts = JSON.parse(File.read(File.join(Ship::Config::ROOT, "schema/service-environment.json")))
 contracts.each do |key, keys|
   group = Ship::Services::CATALOG.fetch(key).fetch("group")

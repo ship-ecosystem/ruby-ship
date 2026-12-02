@@ -81,6 +81,8 @@ SQLite already use that directory. For other apps, set the database path from
 `DATABASE_URL` assembled from the shared `DB_*` settings when the project has
 not set its own URL. Keep your application's own connection and storage config
 for other providers.
+Bundle the adapter for your primary Rails database before starting the stack.
+For PostgreSQL, run `bundle add pg` and use `ship rails db:prepare`.
 
 Choose ClickHouse alongside your application database:
 
@@ -104,7 +106,9 @@ Its variables start with `WAREHOUSE_`, its data is stored separately, and
 
 Ship detects the Solid Queue, GoodJob, and Sidekiq gems and can add their
 worker processes to the stack. Rails owns the Solid Queue, Solid Cache, and
-Solid Cable configuration and migrations. A Redis or Valkey instance named
+Solid Cable configuration and migrations. For a Solid Queue worker in
+development, enable the adapter in Rails, configure its queue database, and
+run `ship rails db:prepare` before starting the worker. A Redis or Valkey instance named
 `sidekiq` supplies `SIDEKIQ_REDIS_URL`, which the app can use in its Sidekiq
 client and server configuration. AnyCable uses Rails HTTP RPC at
 `/_anycable`. Configure the Rails Action Cable adapter and client to use AnyCable

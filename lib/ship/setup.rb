@@ -89,7 +89,8 @@ module Ship
       providers = @catalog.filter_map do |key, info|
         next if info["group"] != group || (key == "anycable" && !@application.anycable_available?)
 
-        [key, info["label"]]
+        missing = @application.missing_database_gem(key) if group == "database"
+        [key, missing ? "#{info["label"]} (requires #{missing})" : info["label"]]
       end
       [[nil, "None"], *providers]
     end

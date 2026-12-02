@@ -223,12 +223,12 @@ module Ship
         raise Error, "Usage: ship exec SERVICE COMMAND [ARGS…]" if argv.empty?
 
         prepare unless project.app.file?(project.development.filename)
-        docker.compose("exec", *tty, service, *argv)
+        exec_service(service, *argv)
       when "shell"
         raise Error, "Usage: ship shell [SERVICE]" if args.length > 1
 
         prepare unless project.app.file?(project.development.filename)
-        docker.compose("exec", *tty, args.first || project.config.app, "sh")
+        exec_service(args.first || project.config.app, "sh")
       when "db" then database(args)
       when "test" then test_suite(args)
       when "npm", "pnpm", "yarn", "bun" then frontend(command, args)
@@ -237,6 +237,11 @@ module Ship
     end
 
     def tty = @terminal.interactive? ? [] : ["-T"]
+
+    def exec_service(service, *command)
+      command = project.app.exec_command(command) if service == project.config.app
+      docker.compose("exec", *tty, service, *command)
+    end
 
     def database(args)
       raise Error, "Usage: ship db [INSTANCE]" if args.length > 1
@@ -260,10 +265,10 @@ module Ship
       prefix = project.app.console[command]
       raise Error, "#{command} is unavailable for this framework." unless prefix
 
-      prepare
+      prepare unless command == "bundle" && project.app.file?(project.development.filename)
       running, _, ok = docker.read_compose("ps", "--status", "running", "-q", project.config.app)
       if ok && !running.strip.empty?
-        docker.compose("exec", *tty, project.config.app, *prefix, *args)
+        exec_service(project.config.app, *prefix, *args)
       else
         docker.compose("run", "--rm", *tty, project.config.app, *prefix, *args)
       end
@@ -277,7 +282,7 @@ module Ship
       service = entry ? entry.host : project.config.app
       running, _, ok = docker.read_compose("ps", "--status", "running", "-q", service)
       if ok && !running.strip.empty?
-        docker.compose("exec", *tty, service, command, *args)
+        exec_service(service, command, *args)
       else
         docker.compose("run", "--rm", *tty, service, command, *args)
       end
