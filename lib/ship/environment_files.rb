@@ -26,11 +26,12 @@ module Ship
       @named_services = project.services.instances.select(&:name).sort_by { |entry| -entry.name.length }
     end
 
-    def write(changes)
-      development = definitions(@project.development)
-      production = definitions(@project.production)
+    def write(changes, host_ports: {})
+      development = definitions(@project.development).merge(port_definitions(host_ports["development"]))
+      production = definitions(@project.production).merge(port_definitions(host_ports["production"]))
       old_development = previous_definitions(@project.development)
       old_production = previous_definitions(@project.production)
+      update_local_app_url(development, old_development, host_ports.dig("development", "APP_PORT"))
 
       reports = {}
       reports[".env"] = reconcile(".env", development, old_development, changes, seed: read(".env.example"))
@@ -45,7 +46,24 @@ module Ship
       reports
     end
 
+    def current(name) = values(read(name))
+
     private
+
+    def port_definitions(ports)
+      (ports || {}).transform_values { |port| { value: port, fixed: true } }
+    end
+
+    def update_local_app_url(development, previous, host_port)
+      default = development.dig("APP_URL", :value)
+      return unless host_port && host_port != "0" && default&.start_with?("http://localhost:")
+
+      saved = current(File.file?(@project.path(".env")) ? ".env" : ".env.example")
+      local_urls = [default, previous.dig("APP_URL", :value), "http://localhost:#{saved['APP_PORT']}"]
+      return unless saved["APP_URL"].to_s.empty? || local_urls.include?(saved["APP_URL"])
+
+      development["APP_URL"] = { value: "http://localhost:#{host_port}", fixed: true }
+    end
 
     def read(name)
       path = @project.path(name)
@@ -57,6 +75,11 @@ module Ship
         value = entry.fetch("value")
         value = "" if value.include?('$') || value.match?(/[[:cntrl:]]/)
         { value: value, required: entry.fetch("required") }
+      end
+      if model.equal?(compose.model)
+        compose.http.filter_map { |endpoint| endpoint["urlSetting"] }.each do |key|
+          settings[key] ||= { value: "", required: false }
+        end
       end
       app = model.fetch("services", {})[@project.config.app]
       app&.fetch("environment", {})&.each do |key, value|
@@ -184,7 +207,7 @@ module Ship
 
     def public_value?(key, value, definition)
       return true if (definition.key?(:required) || definition.key?(:fixed)) &&
-        key.end_with?("_PORT") && /\A\d{1,5}\z/.match?(value)
+        (key.end_with?("_PORT") || key.include?("_HOST_PORT_")) && /\A\d{1,5}\z/.match?(value)
       return true if key == "APP_URL" && definition[:value] == value &&
         %r{\Ahttps?://(?:localhost|127\.0\.0\.1|ship-app\.test)(?::\d{1,5})?\z}.match?(value)
 
@@ -195,6 +218,7 @@ module Ship
       instance = @named_services.find { |entry| key.start_with?(entry.prefix) }
       return "#{instance.label} (#{instance.name})" if instance
       return "Published host port" if key == "APP_PORT"
+      return "Published host port" if key.include?("_HOST_PORT_")
       return "Browser testing" if DEV_TOOL.match?(key)
 
       GROUPS.find { |_, prefixes| prefixes.any? { |prefix| key.start_with?(prefix) } }&.first || "Project setting"

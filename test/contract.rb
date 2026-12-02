@@ -129,6 +129,15 @@ Dir.mktmpdir("ruby-ship-environment-reconcile-") do |root|
       !text.include?("my-private-") && !templates.include?("IN_STRING=")
   end
   assert("A repeat of environment reconciliation must leave the files current") { project.regenerate.empty? }
+  project.regenerate(host_ports: { "development" => { "APP_PORT" => "62000" } })
+  assert("The generated local URL must follow the chosen development host port") do
+    File.read(local).include?('APP_URL="http://localhost:62000"')
+  end
+  File.write(local, File.read(local).sub('APP_URL="http://localhost:62000"', 'APP_URL="https://custom.test"'))
+  project.regenerate(host_ports: { "development" => { "APP_PORT" => "62001" } })
+  assert("A custom public URL must survive a host port change") do
+    File.read(local).include?('APP_URL="https://custom.test"')
+  end
 end
 
 contracts = JSON.parse(File.read(File.join(Ship::Config::ROOT, "schema/service-environment.json")))

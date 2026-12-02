@@ -90,7 +90,11 @@ module Ship
             ["--service GROUP=KEY", "Select a provider or use none to clear it"],
             ["--add GROUP:KEY:NAME", "Add a named service instance"],
             ["--remove NAME", "Remove a named service instance"],
+            ["--process NAME=COMMAND", "Add a worker, scheduler, or server"],
+            ["--process-definition NAME=JSON", "Set a process with HTTP or health metadata"],
             ["--external-network NAME", "Attach HTTP endpoints to an existing network"],
+            ["--publish-development SERVICE:PORT", "Select development host ports"],
+            ["--publish-production SERVICE:PORT", "Select production host ports"],
             ["--publish-ports", "Publish the app port in production"]
           ])
         end
@@ -119,7 +123,7 @@ module Ship
     end
 
     def init(args)
-      options = { config: {}, services: {}, additional: [], remove: [], processes: {}, remove_processes: [] }
+      options = { config: {}, services: {}, additional: [], remove: [], processes: {}, remove_processes: [], publish: {} }
       parser = OptionParser.new do |cli|
         cli.on("-n", "--defaults", "--no-interaction") { options[:defaults] = true }
         cli.on("--force") { options[:force] = true }
@@ -128,6 +132,14 @@ module Ship
         cli.on("--[no-]node-assets") { |value| options[:config]["nodeAssets"] = value }
         cli.on("--[no-]host-user") { |value| options[:config]["hostUser"] = value }
         cli.on("--[no-]publish-ports") { |value| options[:config]["publishPorts"] = value }
+        %w[development production].each do |environment|
+          cli.on("--publish-#{environment} SERVICE:PORT", String) do |value|
+            explicit = (options[:publish][environment] ||= [])
+            value == "none" ? explicit.clear : explicit.concat(value.split(",").map(&:strip)).uniq!
+          end
+        end
+        cli.on("--package-manager NAME", String) { |value| options[:config]["packageManager"] = value }
+        cli.on("--package-manager-version VERSION", String) { |value| options[:config]["packageManagerVersion"] = value }
         cli.on("--external-network NAMES", Array) { |value| options[:config]["externalNetwork"] = value unless value.empty? }
         cli.on("--no-network") { options[:clear_networks] = true }
         cli.on("--mongodb-mode MODE", String) { |value| options[:config]["mongodbMode"] = value }
@@ -152,6 +164,16 @@ module Ship
           raise Error, "--process needs NAME=COMMAND." unless command
 
           options[:processes][name] = command
+        end
+        cli.on("--process-definition NAME=JSON", String) do |value|
+          name, definition = value.split("=", 2)
+          raise Error, "--process-definition needs NAME=JSON." unless definition
+
+          begin
+            options[:processes][name] = JSON.parse(definition)
+          rescue JSON::ParserError
+            raise Error, "Invalid JSON for process #{name.inspect}."
+          end
         end
         cli.on("--remove-process NAME", String) { |value| options[:remove_processes] << value }
         cli.on("--deploy-command COMMAND", String) { |value| (options[:deploy] ||= []) << value }

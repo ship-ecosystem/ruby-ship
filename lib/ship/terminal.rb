@@ -103,8 +103,8 @@ module Ship
       output.flush
     end
 
-    def question(prompt, options, default, back:, validate: nil)
-      options ? select(prompt, options, default, back) : edit(prompt, default.to_s, back, validate)
+    def question(prompt, options, default, back:, validate: nil, multiple: false)
+      options ? select(prompt, options, default, back, multiple) : edit(prompt, default.to_s, back, validate)
     end
 
     private
@@ -123,24 +123,33 @@ module Ship
       ""
     end
 
-    def select(prompt, options, default, back)
-      index = options.index { |value, _| value == default } || 0
+    def select(prompt, options, default, back, multiple)
+      selected = Array(default).dup if multiple
+      index = options.index { |value, _| value == (multiple ? selected.first : default) } || 0
+      hint = multiple ? "↑/↓ Move  ·  Space Toggle  ·  Enter Confirm" : "↑/↓ Select  ·  Enter Confirm"
       loop do
         height, = input.winsize
         size = [[height - 8, 2].max, options.length].min
         offset = (index / size) * size
-        rows = options.slice(offset, size).each_with_index.map do |(_, label), position|
+        rows = options.slice(offset, size).each_with_index.map do |(value, label), position|
+          label = "#{selected.include?(value) ? '☑' : '☐'} #{label}" if multiple
           if position + offset == index
             "#{paint('›', :ok)} #{paint(label, :title)}"
           else
             "  #{label}"
           end
         end
-        render(prompt, rows, "↑/↓ Select  ·  Enter Confirm", back)
+        render(prompt, rows, hint, back)
         case key
         when :up then index = (index - 1) % options.length
         when :down then index = (index + 1) % options.length
-        when :enter then return options[index].first
+        when " "
+          if multiple
+            value = options[index].first
+            selected.include?(value) ? selected.delete(value) : selected.push(value)
+          end
+        when :enter
+          return multiple ? options.map(&:first).intersection(selected) : options[index].first
         when :back then return :back if back
         when :cancel then raise Cancelled, "Setup cancelled."
         end

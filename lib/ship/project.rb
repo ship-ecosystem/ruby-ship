@@ -27,6 +27,17 @@ module Ship
 
     def root = config.root
 
+    def package_manager
+      config.data["packageManager"] || declared_manager&.[](1) || %w[pnpm yarn bun].find do |name|
+        { "pnpm" => %w[pnpm-lock.yaml], "yarn" => %w[yarn.lock], "bun" => %w[bun.lock bun.lockb] }.fetch(name).any? { |file| app.file?(file) }
+      end || "npm"
+    end
+
+    def package_manager_version
+      configured = config.data["packageManagerVersion"]
+      configured || (declared_manager[2] if declared_manager&.[](1) == package_manager)
+    end
+
     def check
       problems = app.problems
       if app.node?
@@ -45,7 +56,7 @@ module Ship
       problems
     end
 
-    def regenerate(write_config: false, environment_report: nil)
+    def regenerate(write_config: false, environment_report: nil, host_ports: {})
       issues = check
       raise Error, issues.join("\n") unless issues.empty?
 
@@ -68,7 +79,7 @@ module Ship
             update("docker/ship/#{key}/#{file}", File.binread(File.join(SOURCE, key, file)), changes)
           end
         end
-        report = EnvironmentFiles.new(self).write(changes)
+        report = EnvironmentFiles.new(self).write(changes, host_ports: host_ports)
         environment_report&.merge!(report)
         [development, production].each { |compose| update(compose.filename, compose.yaml, changes) }
       end
@@ -127,12 +138,6 @@ module Ship
       update(relative, [old.rstrip, "# Ruby Ship", *missing, ""].reject.with_index { |line, index| index.zero? && line.empty? }.join("\n"), changes)
     end
 
-    def package_manager
-      config.data["packageManager"] || declared_manager&.[](1) || %w[pnpm yarn bun].find do |name|
-        { "pnpm" => %w[pnpm-lock.yaml], "yarn" => %w[yarn.lock], "bun" => %w[bun.lock bun.lockb] }.fetch(name).any? { |file| app.file?(file) }
-      end || "npm"
-    end
-
     def declared_manager
       return @declared_manager if defined?(@declared_manager)
       return unless app.file?("package.json") && (app.node? || config.services["frontend"] == "node")
@@ -146,11 +151,6 @@ module Ship
       end
     rescue JSON::ParserError
       raise Error, "package.json contains invalid JSON."
-    end
-
-    def package_manager_version
-      configured = config.data["packageManagerVersion"]
-      configured || (declared_manager[2] if declared_manager&.[](1) == package_manager)
     end
 
     def install_package_manager

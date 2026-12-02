@@ -1,12 +1,16 @@
 require_relative "terminal"
+require_relative "setup_options"
 
 module Ship
   class Setup
+    include SetupOptions
+
     FRAMEWORK_LABELS = Application::FRAMEWORKS
     attr_reader :data
 
     def initialize(root, terminal, options)
       @root, @terminal, @options = root, terminal, options
+      @host_ports = {}
       prior = read_existing(root, options[:force])
       prior = {} if options[:force] && !prior.keys.all? { |key| Config::KEYS.include?(key) }
       @data = { "$schema" => Config::SCHEMA, "name" => Config.name_for(root) }.merge(prior, options[:config])
@@ -42,6 +46,7 @@ module Ship
         data["services"].delete("analytics")
       end
       remove_stale_service_references
+      finalize_publications
       data.delete("additionalServices") if data["additionalServices"].empty?
       data.delete("services") if data["services"].empty?
       data.delete("processes") if data["processes"].empty?
@@ -49,7 +54,7 @@ module Ship
       config = Config.new(@root, data)
       project = Project.new(config)
       environment = {}
-      changes = project.regenerate(write_config: true, environment_report: environment)
+      changes = project.regenerate(write_config: true, environment_report: environment, host_ports: @host_ports)
       summary(project, changes, environment)
     end
 
@@ -64,6 +69,10 @@ module Ship
 
     def steps
       prompts = []
+      unless @options[:config].key?("name")
+        prompts << ["Project name", nil, -> { data["name"] }, ->(value) { data["name"] = value },
+          ->(value) { Config::NAME.match?(value) }]
+      end
       if !@options[:config].key?("framework")
         prompts << [
           "Application framework", FRAMEWORK_LABELS.to_a, -> { data["framework"] }, ->(value) { data["framework"] = value }
@@ -76,24 +85,44 @@ module Ship
           -> { data["server"] }, ->(value) { data["server"] = value }
         ]
       end
-      service_groups.each do |group, label|
-        next if @options[:services].key?(group)
-
+      unless @options[:config].key?("port")
+        prompts << ["Application container port", nil, -> { data.fetch("port", 3000) },
+          ->(value) { data["port"] = value.to_i }, ->(value) { valid_port_text?(value) }]
+      end
+      groups = service_groups.reject { |group, _| @options[:services].key?(group) }
+      unless groups.empty?
+        selected = groups.keys.intersection(data["services"].keys)
+        prompts << ["Service categories", groups.to_a, -> { selected }, ->(value) {
+          selected = value
+          (groups.keys - selected).each { |group| data["services"].delete(group) }
+        }, nil, nil, true]
+      end
+      groups.each do |group, label|
         prompts << [label, -> { service_options(group) }, -> { data["services"][group] }, ->(selected) {
           selected ? data["services"][group] = selected : data["services"].delete(group)
-        }]
+        }, nil, -> { selected.include?(group) }]
       end
       prompts << ["Other named services", -> { named_service_options }, -> { :done }, method(:manage_named_services)]
-      @workers.each do |name, command|
-        prompts << ["Enable the #{name} worker?", [[false, "No"], [true, "Yes"]],
-          -> { data.fetch("processes", {}).key?(name) },
-          ->(enabled) { enabled ? (data["processes"] ||= {})[name] ||= command : data.fetch("processes", {}).delete(name) }]
+      prompts.concat(optional_service_steps)
+      prompts.concat(frontend_steps)
+      prompts << ["Processes to run", method(:process_options), -> { :done }, method(:manage_processes)]
+      unless @options.key?(:deploy)
+        prompts << ["Deploy commands", method(:deploy_options), -> { :done }, method(:manage_deploy_commands)]
       end
+      prompts << ["Compose service names", method(:service_name_options), -> { :done }, method(:manage_service_names)]
       if !@options[:config].key?("externalNetwork") && !@options[:clear_networks]
         prompts << ["External network (optional)", nil, -> { Array(data["externalNetwork"]).join(", ") },
-          ->(value) { data["externalNetwork"] = value.split(",").map(&:strip) },
+          ->(value) { value.empty? ? data.delete("externalNetwork") : data["externalNetwork"] = value.split(",").map(&:strip).uniq },
           ->(value) { value.empty? || value.split(",", -1).all? { |name| Config::NETWORK.match?(name.strip) } }]
       end
+      %w[development production].each do |environment|
+        next if @options.fetch(:publish, {}).key?(environment)
+
+        prompts << [->(back:) { configure_published_ports(environment, back: back) }]
+      end
+      prompts << ["Write ship.json and generated files?", yes_no, -> { true }, ->(approved) {
+        raise Terminal::Cancelled, "Setup cancelled." unless approved
+      }]
       prompts
     end
 
@@ -158,12 +187,13 @@ module Ship
       data["additionalServices"] << draft unless walk(prompts, back_out: true) == :back
     end
 
+    def service_resources(config = data)
+      ["app", *config.fetch("services", {}).values, *config.fetch("processes", {}).keys,
+       *config.fetch("additionalServices", []).map { |entry| "#{entry['service']}-#{entry['name']}" }].uniq
+    end
+
     def remove_stale_service_references
-      resources = ->(config) do
-        config.fetch("services", {}).values + config.fetch("processes", {}).keys +
-          config.fetch("additionalServices", []).map { |entry| "#{entry['service']}-#{entry['name']}" }
-      end
-      removed = resources.call(@prior) - resources.call(data)
+      removed = service_resources(@prior) - service_resources
       return if removed.empty?
 
       names = data.fetch("serviceNames", {})
@@ -175,18 +205,28 @@ module Ship
 
     def walk(prompts, back_out: false)
       index = 0
-      while index < prompts.length
-        prompt, options, current, set, validate = prompts[index]
-        options = options.call if options.respond_to?(:call)
-        value = @terminal.question(prompt, options, current.call, back: index.positive? || back_out, validate: validate)
-        if value == :back
-          return :back if index.zero?
-
-          index -= 1
-        else
-          index += 1 unless set.call(value) == :stay
+      direction = 1
+      while index.between?(0, prompts.length - 1)
+        prompt, options, current, set, validate, enabled, multiple = prompts[index]
+        if enabled && !enabled.call
+          index += direction
+          next
         end
+
+        back = back_out || prompts.take(index).any? { |step| !step[5] || step[5].call }
+        result = if prompt.respond_to?(:call)
+          prompt.call(back: back)
+        else
+          options = options.call if options.respond_to?(:call)
+          value = @terminal.question(prompt, options, current.call, back: back, validate: validate, multiple: !!multiple)
+          value == :back ? :back : set.call(value)
+        end
+        next if result == :stay
+
+        direction = result == :back ? -1 : 1
+        index += direction
       end
+      :back if index.negative?
     end
 
     def summary(project, changes, environment)
@@ -209,6 +249,7 @@ module Ship
         term.section("Processes")
         term.table(project.config.processes.keys.map { |name| [name, "Enabled", :ok] })
       end
+      published_ports_summary(project)
       term.section("Project files")
       generated = changes.reject { |file, _| EnvironmentFiles::FILES.key?(file) }
       if generated.empty?
@@ -246,6 +287,31 @@ module Ship
             [[key, :key], [value, :value], [source, :muted], [status, colors.fetch(status)]]
           end)
         end
+      end
+    end
+
+    def published_ports_summary(project)
+      env = EnvironmentFiles.new(project)
+      rows = [project.development, project.production].flat_map do |compose|
+        settings = env.current(compose.env_file)
+        stage = compose.production ? "Production" : "Development"
+        compose.published_endpoints.map do |service, port, protocol, variable, fallback|
+          value = settings.fetch(variable, fallback.to_s)
+          binding = if value == "0"
+            "Automatic"
+          elsif valid_port_text?(value)
+            "#{compose.production ? '*' : '127.0.0.1'}:#{value}"
+          else
+            variable
+          end
+          [[stage, :heading], [binding, :value], ["#{service}:#{port}/#{protocol}", :key], [variable, :muted]]
+        end
+      end
+      @terminal.section("Published ports")
+      if rows.empty?
+        @terminal.status("The stack is available on the Docker network.", :muted)
+      else
+        @terminal.grid(%w[Environment Host Container Setting], rows)
       end
     end
   end

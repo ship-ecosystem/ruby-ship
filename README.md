@@ -35,9 +35,21 @@ ship up
 ship logs --follow
 ```
 
-Use the arrow keys and Enter in the setup dialog. Use Ctrl+U to go back or
-Ctrl+C to cancel. Optional text fields can be left blank. `ship init --defaults`
-uses the app's detected settings and any flags you provide.
+Use the arrow keys and Enter in the setup dialog. Press Space to toggle service
+categories and published ports, Ctrl+U to go back, or Ctrl+C to cancel.
+Optional text fields can be left blank. `ship init --defaults` uses the app's
+detected settings and any flags you provide.
+
+Use **Processes to run** to enable a suggested worker or add a custom worker,
+scheduler, or HTTP service. An HTTP process can declare a container port,
+health check, and public URL setting. Use **Deploy commands** for jobs that
+run once per release, such as database migrations.
+
+Choose host ports separately for development and production. Development
+binds to localhost. Production ports may be public, so leave them clear
+when a reverse proxy reaches the app over the Docker network. Enter `0` for
+an automatically assigned host port. Ship saves the selections in
+`ship.json` and the chosen host port numbers in the matching environment file.
 
 Image builds show a brief progress display and print the full log on failure.
 Use `ship --verbose up` or `ship --verbose run ...` to stream the build log.
