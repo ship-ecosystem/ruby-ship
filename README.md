@@ -152,3 +152,7 @@ Run `ruby test/contract.rb` and `ruby test/terminal.rb` from this checkout.
 With Docker and the sibling spec's Node dependencies installed, run
 `test/docker-smoke.sh ../com.ship.spec` for an end-to-end Rack and ClickHouse
 test that checks the config and the exported release against the spec.
+
+Run `test/framework-smoke.sh rails` to scaffold and boot a disposable Rails
+project, or substitute `hanami`, `sinatra`, or `roda`. This test uses Bundler
+and RubyGems on the host to prepare the throwaway application.
