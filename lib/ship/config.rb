@@ -8,6 +8,7 @@ module Ship
     ROOT = File.expand_path("../..", __dir__)
     SCHEMA = "https://raw.githubusercontent.com/ship-ecosystem/spec/main/schemas/ship.schema.json"
     NAME = /\A[a-z][a-z0-9]*(?:[-_][a-z0-9]+)*\z/
+    INSTANCE_NAME = /\A[a-z][a-z0-9_]*\z/
     NETWORK = /\A[A-Za-z0-9][A-Za-z0-9_.-]*\z/
     PORT = /\A[A-Za-z0-9][A-Za-z0-9_.-]*:([1-9][0-9]{0,4})(?:\/(?:udp|sctp))?\z/
     ENV_NAME = /\A[A-Za-z_][A-Za-z0-9_]*\z/
@@ -73,7 +74,7 @@ module Ship
       valid_instances = instances.is_a?(Array) && instances.all? do |entry|
         entry.is_a?(Hash) && entry.keys.sort == %w[group name service] &&
           %w[group service].all? { |key| entry[key].is_a?(String) && NAME.match?(entry[key]) } &&
-          entry["name"].is_a?(String) && /\A[a-z][a-z0-9_]*\z/.match?(entry["name"])
+          entry["name"].is_a?(String) && INSTANCE_NAME.match?(entry["name"])
       end
       problems << "additionalServices must contain valid group, service and name entries." unless valid_instances
       if data.key?("externalNetwork") && (!networks.any? || networks.uniq != networks ||

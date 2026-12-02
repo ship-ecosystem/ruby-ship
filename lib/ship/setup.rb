@@ -10,8 +10,15 @@ module Ship
       prior = read_existing(root, options[:force])
       prior = {} if options[:force] && !prior.keys.all? { |key| Config::KEYS.include?(key) }
       @data = { "$schema" => Config::SCHEMA, "name" => Config.name_for(root) }.merge(prior, options[:config])
-      @data["services"] = prior.fetch("services", {}).merge(options[:services]).reject { |_, provider| provider == "none" }
-      @data["additionalServices"] = prior.fetch("additionalServices", []).reject { |entry| options[:remove].include?(entry["name"]) } + options[:additional]
+      selections = prior.fetch("services", {}).dup
+      if selections["analytics"] == "clickhouse" && !selections.key?("database") && !options[:services].key?("analytics")
+        selections["database"] = selections.delete("analytics")
+      end
+      @data["services"] = selections.merge(options[:services]).reject { |_, provider| provider == "none" }
+      instances = prior.fetch("additionalServices", []).reject { |entry| options[:remove].include?(entry["name"]) } + options[:additional]
+      @data["additionalServices"] = instances.map do |entry|
+        entry["group"] == "analytics" && entry["service"] == "clickhouse" ? entry.merge("group" => "database") : entry
+      end
       @data["processes"] = prior.fetch("processes", {}).reject { |key, _| options[:remove_processes].include?(key) }.merge(options[:processes])
       @data["deployCommands"] = options[:deploy] if options.key?(:deploy)
       @data.delete("externalNetwork") if options[:clear_networks]
@@ -31,6 +38,10 @@ module Ship
       if @terminal.interactive? && !@options[:defaults]
         @terminal.screen { walk(steps) }
       end
+      if data["services"]["database"] == "clickhouse" && data["services"]["analytics"] == "clickhouse"
+        data["services"].delete("analytics")
+      end
+      remove_stale_service_references
       data.delete("additionalServices") if data["additionalServices"].empty?
       data.delete("services") if data["services"].empty?
       data.delete("processes") if data["processes"].empty?
@@ -64,14 +75,14 @@ module Ship
           -> { data["server"] }, ->(value) { data["server"] = value }
         ]
       end
-      groups = Services::GROUPS.merge(@catalog.values.to_h { |entry| [entry["group"], Services::GROUPS.fetch(entry["group"], entry["group"].capitalize)] })
-      groups.each do |group, label|
+      service_groups.each do |group, label|
         next if @options[:services].key?(group)
 
         prompts << [label, -> { service_options(group) }, -> { data["services"][group] }, ->(selected) {
           selected ? data["services"][group] = selected : data["services"].delete(group)
         }]
       end
+      prompts << ["Other named services", -> { named_service_options }, -> { :done }, method(:manage_named_services)]
       @workers.each do |name, command|
         prompts << ["Enable the #{name} worker?", [[false, "No"], [true, "Yes"]],
           -> { data.fetch("processes", {}).key?(name) },
@@ -85,27 +96,94 @@ module Ship
       prompts
     end
 
-    def service_options(group)
-      providers = @catalog.filter_map do |key, info|
-        next if info["group"] != group || (key == "anycable" && !@application.anycable_available?)
-
-        missing = @application.missing_database_gem(key) if group == "database"
-        [key, missing ? "#{info["label"]} (requires #{missing})" : info["label"]]
-      end
-      [[nil, "None"], *providers]
+    def service_groups
+      groups = @catalog.values.map { |entry| entry["group"] }.uniq
+      Services::GROUPS.merge(groups.to_h { |group| [group, Services::GROUPS.fetch(group, group.capitalize)] })
     end
 
-    def walk(prompts)
+    def providers(group, named: false)
+      @catalog.filter_map do |key, info|
+        next if info["group"] != group || (key == "anycable" && !@application.anycable_available?)
+        next if named && !info["named"]
+
+        missing = @application.missing_database_gem(key) if group == "database" && !named
+        [key, missing ? "#{info["label"]} (requires #{missing})" : info["label"]]
+      end
+    end
+
+    def service_options(group) = [[nil, "None"], *providers(group)]
+
+    def named_service_options
+      options = [[:done, "Continue"], [:add, "Add a named service"]]
+      options.concat(data["additionalServices"].map do |entry|
+        [entry["name"], "Manage #{entry['name']} (#{@catalog.fetch(entry['service'], {}).fetch('label', entry['service'])})"]
+      end)
+      options << [:legacy_clickhouse, "Manage ClickHouse (existing standalone service)"] if data["services"]["analytics"] == "clickhouse"
+      options
+    end
+
+    def manage_named_services(choice)
+      return if choice == :done
+
+      if choice == :add
+        add_named_service
+      else
+        label = choice == :legacy_clickhouse ? "ClickHouse" : choice
+        remove = @terminal.question("Remove #{label}?", [[false, "Keep"], [true, "Remove"]], false, back: true)
+        if remove == true
+          if choice == :legacy_clickhouse
+            data["services"].delete("analytics")
+          else
+            data["additionalServices"].reject! { |entry| entry["name"] == choice }
+          end
+        end
+      end
+      :stay
+    end
+
+    def add_named_service
+      groups = service_groups.select { |group, _| providers(group, named: true).any? }
+      draft = { "group" => groups.keys.first }
+      prompts = [
+        ["Service category", groups.to_a, -> { draft["group"] }, ->(group) {
+          draft.delete("service") if draft["group"] != group
+          draft["group"] = group
+        }],
+        ["Service provider", -> { providers(draft["group"], named: true) }, -> { draft["service"] },
+          ->(service) { draft["service"] = service }],
+        ["Instance name (environment prefix)", nil, -> { draft["name"] }, ->(name) { draft["name"] = name },
+          ->(name) { Config::INSTANCE_NAME.match?(name) && data["additionalServices"].none? { |entry| entry["name"] == name } }]
+      ]
+      data["additionalServices"] << draft unless walk(prompts, back_out: true) == :back
+    end
+
+    def remove_stale_service_references
+      resources = ->(config) do
+        config.fetch("services", {}).values + config.fetch("processes", {}).keys +
+          config.fetch("additionalServices", []).map { |entry| "#{entry['service']}-#{entry['name']}" }
+      end
+      removed = resources.call(@prior) - resources.call(data)
+      return if removed.empty?
+
+      names = data.fetch("serviceNames", {})
+      aliases = removed.filter_map { |name| names.delete(name) }
+      data.fetch("portPublishing", {}).each_value do |ports|
+        ports.reject! { |port| (removed + aliases).include?(port.split(":", 2).first) }
+      end
+    end
+
+    def walk(prompts, back_out: false)
       index = 0
       while index < prompts.length
         prompt, options, current, set, validate = prompts[index]
         options = options.call if options.respond_to?(:call)
-        value = @terminal.question(prompt, options, current.call, back: index.positive?, validate: validate)
+        value = @terminal.question(prompt, options, current.call, back: index.positive? || back_out, validate: validate)
         if value == :back
+          return :back if index.zero?
+
           index -= 1
         else
-          set.call(value)
-          index += 1
+          index += 1 unless set.call(value) == :stay
         end
       end
     end
@@ -123,7 +201,8 @@ module Ship
         term.table(project.services.instances.map { |entry| [entry.host, entry.label] })
       end
       removed = @prior.fetch("services", {}).values - data.fetch("services", {}).values
-      removed += @prior.fetch("additionalServices", []).reject { |entry| data.fetch("additionalServices", []).include?(entry) }.map { |entry| entry["name"] }
+      named = data.fetch("additionalServices", []).map { |entry| entry["name"] }
+      removed += @prior.fetch("additionalServices", []).map { |entry| entry["name"] } - named
       term.table(removed.uniq.map { |name| [name, "Removed", :error] })
       unless project.config.processes.empty?
         term.section("Processes")
@@ -141,7 +220,9 @@ module Ship
       term.section("Next steps")
       next_steps = [["ship up", "Start the development environment"]]
       next_steps << ["ship rails db:prepare", "Prepare the Rails databases"] if project.app.framework == "rails" && project.app.gem?("activerecord")
-      next_steps << ["ship db clickhouse", "Open the analytics console"] if project.config.services["analytics"] == "clickhouse"
+      project.services.instances.select { |entry| entry.key == "clickhouse" }.each do |entry|
+        next_steps << ["ship db #{entry.name || 'clickhouse'}", "Open the ClickHouse console"]
+      end
       next_steps.concat([["ship check", "Validate your configuration"], ["ship logs --follow", "Watch the service logs"]])
       term.table(next_steps)
       0

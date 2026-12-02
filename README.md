@@ -67,8 +67,7 @@ database preparation to each deploy.
 
 | Group | Providers |
 | --- | --- |
-| Database | PostgreSQL, MySQL, MariaDB, MongoDB, SQL Server, SQLite |
-| Analytics | ClickHouse |
+| Database | PostgreSQL, MySQL, MariaDB, MongoDB, SQL Server, SQLite, ClickHouse |
 | Cache | Redis, Valkey, Memcached |
 | Message broker | RabbitMQ |
 | Local mail | Mailpit |
@@ -87,12 +86,13 @@ for other providers.
 Bundle the adapter for your primary Rails database before starting the stack.
 For PostgreSQL, run `bundle add pg` and use `ship rails db:prepare`.
 
-Choose ClickHouse alongside your application database:
+Choose ClickHouse in the Database picker. To use it alongside another
+database, add it through **Other named services** or the command line.
 
 ```sh
-ship init --defaults --database postgres --analytics clickhouse
+ship init --defaults --database postgres --add database:clickhouse:warehouse
 ship up
-ship db clickhouse
+ship db warehouse
 ```
 
 The Ruby service receives `CLICKHOUSE_HTTP_URL`, `CLICKHOUSE_HOST`,
@@ -100,12 +100,10 @@ The Ruby service receives `CLICKHOUSE_HTTP_URL`, `CLICKHOUSE_HOST`,
 `CLICKHOUSE_PASSWORD`. The HTTP and native ports are 8123 and 9000, respectively.
 ClickHouse stays on the Compose network unless you include
 `clickhouse:8123` or `clickhouse:9000` in `portPublishing` for that environment.
-Set `CLICKHOUSE_PASSWORD` in `.env.production` before exporting settings.
-
-Add another instance with
-`ship init --defaults --add analytics:clickhouse:warehouse`.
-Its variables start with `WAREHOUSE_`, its data is stored separately, and
-`ship db warehouse` opens its client.
+Use `clickhouse-warehouse` as the service name for the example above. That
+instance has separate storage and uses variables prefixed with `WAREHOUSE_`.
+Set its `WAREHOUSE_CLICKHOUSE_PASSWORD` in `.env.production` before exporting
+settings.
 
 Ship detects the Solid Queue, GoodJob, and Sidekiq gems and can add their
 worker processes to the stack. Rails owns the Solid Queue, Solid Cache, and

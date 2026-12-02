@@ -23,7 +23,7 @@ cleanup() {
 trap cleanup EXIT
 
 cp "$repo"/test/fixtures/rack/* "$project"
-ship init --no-interaction --name "$name" --analytics clickhouse --publish-ports --deploy-command 'bundle check'
+ship init --no-interaction --name "$name" --database clickhouse --publish-ports --deploy-command 'bundle check'
 node "$spec/tools/check-ship-json.mjs" "$project/ship.json"
 printf 'APP_PORT=0\n' >> "$project/.env"
 ship check --compose

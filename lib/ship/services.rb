@@ -3,7 +3,7 @@ require_relative "config"
 module Ship
   class Services
     GROUPS = {
-      "database" => "Database", "analytics" => "Analytics", "cache" => "Cache",
+      "database" => "Database", "cache" => "Cache",
       "broker" => "Message broker", "mail" => "Local mail", "storage" => "Object storage",
       "search" => "Search", "broadcasting" => "Real-time messaging", "testing" => "Browser testing",
       "frontend" => "Frontend tooling"
@@ -67,6 +67,7 @@ module Ship
     def initialize(config)
       @extensions = Extensions.new(config)
       @catalog = CATALOG.merge(extensions.services)
+      @primary_database = config.services["database"]
       @instances = config.services.map { |group, key| instance(config, group, key) }
       @instances += config.instances.map do |entry|
         instance(config, entry.fetch("group"), entry.fetch("service"), entry.fetch("name"))
@@ -83,15 +84,16 @@ module Ship
     end
 
     def database(name = nil)
-      instances.find { |entry| entry.group == "database" && entry.name == name } ||
-        instances.find { |entry| entry.group == "analytics" && entry.name == name }
+      candidates = instances.select { |entry| entry.group == "database" && entry.name == name }
+      candidates.find { |entry| entry.resource == @primary_database } || candidates.first
     end
 
     private
 
     def instance(config, group, key, name = nil)
       definition = catalog[key]
-      raise Error, "Unknown provider #{key.inspect} for #{group}." unless definition && definition["group"] == group
+      legacy_clickhouse = group == "analytics" && key == "clickhouse"
+      raise Error, "Unknown provider #{key.inspect} for #{group}." unless definition && (definition["group"] == group || legacy_clickhouse)
       raise Error, "#{definition['label']} does not support named instances." if name && !definition["named"]
 
       resource = name ? "#{key}-#{name}" : key

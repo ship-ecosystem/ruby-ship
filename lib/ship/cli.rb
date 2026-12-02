@@ -24,7 +24,7 @@ module Ship
       "Command-line tools" => { "help" => "Show command help", "--version" => "Show the Ruby Ship version" }
     }.freeze
     USAGE = {
-      "init" => "[--defaults] [--framework KEY] [--server KEY] [--database KEY] [--analytics KEY]",
+      "init" => "[--defaults] [--framework KEY] [--server KEY] [--database KEY] [--add GROUP:KEY:NAME]",
       "package-manager" => "npm|pnpm|yarn|bun [VERSION]",
       "up" => "[--verbose] [--no-build] [--wait-timeout SECONDS]",
       "down" => "[--volumes] [OPTIONS]", "ps" => "[OPTIONS]", "run" => "[--verbose] [-e KEY=VALUE] [--] COMMAND [ARGS…]",
@@ -135,6 +135,7 @@ module Ship
         Services::GROUPS.keys.each do |group|
           cli.on("--#{group} PROVIDER", String) { |key| options[:services][group] = key }
         end
+        cli.on("--analytics PROVIDER", String) { |key| options[:services]["analytics"] = key }
         cli.on("--service GROUP=KEY", String) do |value|
           group, key = value.split("=", 2)
           raise Error, "--service needs GROUP=KEY." if group.empty? || !key || key.empty?
