@@ -1,0 +1,50 @@
+name: CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        ruby: ['3.3', '3.4', '4.0']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+      - run: ruby test/contract.rb
+      - run: ruby test/terminal.rb
+      - run: |
+          gem build ruby-ship.gemspec --output "$RUNNER_TEMP/ruby-ship.gem"
+          export GEM_HOME="$RUNNER_TEMP/ship-gems"
+          gem install --local --no-document "$RUNNER_TEMP/ruby-ship.gem"
+          "$GEM_HOME/bin/ship" --version
+          "$GEM_HOME/bin/ship" help init
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ship-ecosystem/spec
+          ref: 639b87461558d648bdab04ce9e402599e9ae8496
+          path: spec
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.4'
+      - run: npm ci --prefix spec
+      - run: |
+          cmp schema/ship.schema.json spec/schemas/ship.schema.json
+          cmp schema/ship-release.schema.json spec/schemas/ship-release.schema.json
+          cmp schema/service-environment.json spec/contracts/service-environment.json
+      - run: test/docker-smoke.sh spec
