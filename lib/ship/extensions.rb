@@ -59,7 +59,12 @@ module Ship
       value.is_a?(Hash) && value["compose"].is_a?(Hash) &&
         (value["compose"]["image"].is_a?(String) || value["compose"]["build"].is_a?(Hash)) &&
         value.fetch("environment", {}).is_a?(Hash) && value.fetch("environment", {}).values.all? { |item| item.is_a?(String) } &&
-        value.fetch("http", []).is_a?(Array)
+        value.fetch("http", []).is_a?(Array) && value.fetch("http", []).all? do |endpoint|
+          endpoint.is_a?(Hash) && endpoint["port"].is_a?(Integer) && (1..65535).cover?(endpoint["port"]) &&
+            endpoint["role"].is_a?(String) && !endpoint["role"].empty? &&
+            (endpoint["health"].nil? || (endpoint["health"].is_a?(String) && endpoint["health"].start_with?("/"))) &&
+            (endpoint["urlSetting"].nil? || (endpoint["urlSetting"].is_a?(String) && Config::ENV_NAME.match?(endpoint["urlSetting"])))
+        end
     end
   end
 end

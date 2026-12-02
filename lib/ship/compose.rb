@@ -48,7 +48,9 @@ module Ship
         next unless fragment
 
         roles[instance.host] = "infrastructure"
-        (data["http"] || []).each { |endpoint| http << endpoint.merge("service" => instance.host) }
+        (data["http"] || []).each do |endpoint|
+          http << http_endpoint(instance.host, endpoint.fetch("port"), endpoint.fetch("role"), endpoint["health"], endpoint["urlSetting"])
+        end
         fragment["restart"] ||= "unless-stopped" if production
         fragment["expose"] ||= DEFAULT_HTTP[instance.key].dup if DEFAULT_HTTP.key?(instance.key)
         [instance.host, fragment]
@@ -60,7 +62,7 @@ module Ship
       processes = config.processes.to_h do |key, entry|
         name = config.renames.fetch(key, key)
         options = entry.is_a?(Hash) ? entry : { "command" => entry }
-        service = main.reject { |field| %w[build expose healthcheck].include?(field) }
+        service = main.reject { |field| %w[build expose healthcheck networks].include?(field) }
         service["command"] = Config.argv(options.fetch("command"))
         service["stop_grace_period"] = "60s"
         roles[name] = "process"

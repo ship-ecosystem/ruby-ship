@@ -68,19 +68,17 @@ module Ship
         file = File.join(work, "compose.yml")
         Project.atomic_write(file, YAML.dump(editable), 0o600)
         env = @project.path(@project.production.env_file)
-        if options[:no_env]
-          defaults = @project.production.settings.filter_map do |name, definition|
-            "#{name}=ship_runtime_only" if definition["required"]
-          end.join("\n")
-          build_env = File.join(work, "build.env")
-          Project.atomic_write(build_env, "#{File.read(env)}\n#{defaults}\n", 0o600)
-          env = build_env
-        end
         files = [file, *@project.compose_files(true).drop(1)]
         docker = Docker.new(@project, production: true, files: files, env_file: env)
         model = editable
         if files.length > 1
           model = JSON.parse(docker.checked_compose("config", "--format", "json", "--no-interpolate", "--no-env-resolution", "--no-path-resolution"))
+        end
+        if options[:no_env]
+          defaults = required_settings(YAML.dump(model)).map { |name| "#{name}=ship_runtime_only" }.join("\n")
+          build_env = File.join(work, "build.env")
+          Project.atomic_write(build_env, "#{File.read(env)}\n#{defaults}\n", 0o600)
+          docker = Docker.new(@project, production: true, files: files, env_file: build_env)
         end
 
         yield docker, model
@@ -118,6 +116,7 @@ module Ship
 
         with_build_stack(tag, options) do |docker, model|
           validate_portability(model)
+          validate_environment(model) unless options[:no_env]
           build(docker, model, options)
           owners = image_owners(model)
           groups = model.fetch("services").group_by { |_, service| service.fetch("image") }
@@ -160,6 +159,9 @@ module Ship
     end
 
     def validate_portability(model)
+      unless model["name"] == @project.config.name
+        raise Error, "The release's Compose project name must match ship.json."
+      end
       model.fetch("services").each do |name, service|
         unless service["image"].is_a?(String) && !service["image"].empty?
           raise Error, "Service #{name} needs a release image name."
@@ -174,6 +176,24 @@ module Ship
           raise Error, "Service #{name} references a separate environment file. Move its settings into .env.production."
         end
       end
+    end
+
+    def validate_environment(model)
+      required = required_settings(YAML.dump(model))
+      values = File.readlines(@project.path(@project.production.env_file)).each_with_object({}) do |line, env|
+        if (match = ENV_NAMES.match(line))
+          value = match.post_match.strip
+          env[match[1]] = !value.empty? && !value.start_with?("#", %q(''), %q(""))
+        end
+      end
+      missing = required.reject { |name| values[name] }
+      return if missing.empty?
+
+      raise Error, "Set #{missing.join(', ')} in .env.production or export the release with --no-env."
+    end
+
+    def required_settings(yaml)
+      yaml.scan(Compose::ENV_VAR).filter_map { |name, operator, _, _| name if operator&.end_with?("?") }.uniq.sort
     end
 
     def bind_mount?(entry)
@@ -249,7 +269,7 @@ module Ship
     def manifest_for(stage, tag, model, yaml, images, pulled, platform, source, options)
       env = File.read(@project.path(@project.production.env_file))
       referenced = yaml.scan(Compose::ENV_VAR)
-      required = referenced.filter_map { |name, operator, _, _| name if operator&.end_with?("?") }.uniq.sort
+      required = required_settings(yaml)
       keys = (env.scan(ENV_NAMES).flatten + required).uniq.sort
       Project.atomic_write(File.join(stage, ".env"), env, 0o600) unless options[:no_env]
       roles = @project.production.roles
