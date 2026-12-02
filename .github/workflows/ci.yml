@@ -23,7 +23,7 @@ jobs:
       - run: |
           gem build ruby-ship.gemspec --output "$RUNNER_TEMP/ruby-ship.gem"
           export GEM_HOME="$RUNNER_TEMP/ship-gems"
-          gem install --local --no-document "$RUNNER_TEMP/ruby-ship.gem"
+          gem install --local --no-user-install --install-dir "$GEM_HOME" --no-document "$RUNNER_TEMP/ruby-ship.gem"
           "$GEM_HOME/bin/ship" --version
           "$GEM_HOME/bin/ship" help init
   docker:

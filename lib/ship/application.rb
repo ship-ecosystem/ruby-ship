@@ -37,7 +37,12 @@ module Ship
     def sqlite? = config.services["database"] == "sqlite"
     def assets? = framework == "rails" && (gem?("propshaft") || gem?("sprockets-rails"))
     def node? = config.data.fetch("nodeAssets", file?("package.json") && (gem?("jsbundling-rails") || gem?("cssbundling-rails") || gem?("vite_rails")))
-    def health_path = framework == "rails" && read("config/routes.rb").match?(/rails\/health#show/) ? "/up" : nil
+    def health_path
+      return unless framework == "rails"
+
+      route = read("config/routes.rb")[/^\s*get\s+["'](\/?[a-zA-Z0-9_\/-]+)["']\s*(?:,\s*to:|=>)\s*["']rails\/health#show["']/, 1]
+      "/#{route.delete_prefix('/')}" if route
+    end
     def env_name = framework == "rails" ? "RAILS_ENV" : framework == "hanami" ? "HANAMI_ENV" : "RACK_ENV"
 
     def problems
@@ -68,7 +73,10 @@ module Ship
         return ["bundle", "exec", "thrust", "bundle", "exec", "puma", "-b", "tcp://127.0.0.1:#{thruster_target}", "config.ru"]
       end
       return ["bundle", "exec", "ruby", "bin/rails", "server", "-b", "0.0.0.0", "-p", port] if !production && framework == "rails"
-      return ["bundle", "exec", "hanami", "server", "--host", "0.0.0.0", "--port", port] if !production && framework == "hanami"
+      if !production && framework == "hanami"
+        flags = file?("Guardfile") && gem?("hanami-reloader") ? [] : ["--no-code-reloading"]
+        return ["bundle", "exec", "hanami", "server", "--host", "0.0.0.0", "--port", port, *flags]
+      end
 
       puma
     end

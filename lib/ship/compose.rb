@@ -5,7 +5,12 @@ module Ship
   class Compose
     ENV_VAR = /(?<!\$)\$\{([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-+?])([^}]*))?\}|(?<!\$)\$([A-Za-z_][A-Za-z0-9_]*)/
     DEFAULT_HTTP = { "mailpit" => [8025], "rabbitmq" => [15672], "selenium" => [4444],
-                     "meilisearch" => [7700], "centrifugo" => [8000], "mercure" => [80], "anycable" => [8080], "node" => [5173] }.freeze
+                     "meilisearch" => [7700], "centrifugo" => [8000], "mercure" => [80], "anycable" => [8080],
+                     "silo" => [9001], "node" => [5173] }.freeze
+    INFRASTRUCTURE_SECRETS = {
+      "mysql" => %w[DB_ROOT_PASSWORD], "mariadb" => %w[DB_ROOT_PASSWORD], "sqlserver" => %w[DB_ROOT_PASSWORD],
+      "mongodb" => %w[MONGODB_ROOT_PASSWORD MONGODB_ROOT_USER], "garage" => %w[GARAGE_RPC_SECRET GARAGE_ADMIN_TOKEN]
+    }.freeze
     attr_reader :app, :config, :services, :http, :model, :env_file, :production, :roles
 
     def initialize(app, services, production: false)
@@ -118,6 +123,9 @@ module Ship
       environment["APP_URL"] = production ? '${APP_URL:-}' : "\${APP_URL:-http://localhost:#{config.port}}"
       environment["SHIP_DATABASE"] = config.services["database"] if config.services.key?("database")
       @models.each_value { |data| environment.merge!(data.fetch("environment", {})) }
+      services.instances.each do |instance|
+        INFRASTRUCTURE_SECRETS.fetch(instance.key, []).each { |name| environment["#{instance.prefix}#{name}"] = "" }
+      end
       if config.processes.key?("sidekiq")
         redis = environment["SIDEKIQ_REDIS_URL"] || environment["REDIS_URL"]
         environment["SIDEKIQ_REDIS_URL"] = '$' + "{SIDEKIQ_REDIS_URL:-#{redis}}" if redis
@@ -167,10 +175,11 @@ module Ship
       return '$' + "{APP_PORT:-#{port}}" if service == config.app && port == config.port
 
       entry = services.instances.find { |instance| instance.host == service }
-      default_port = { "anycable" => 8080, "centrifugo" => 8001, "mercure" => 8002, "node" => 5173 }
+      default_port = { "anycable" => 8080, "centrifugo" => 8001, "mercure" => 8002, "node" => 5173, "silo" => 9001 }
       if entry && DEFAULT_HTTP.fetch(entry.key, []).include?(port) && default_port.key?(entry.key)
         variable = "#{entry.prefix}#{entry.key.upcase}_PORT"
         variable = "VITE_PORT" if entry.key == "node"
+        variable = "#{entry.prefix}SILO_CONSOLE_PORT" if entry.key == "silo"
         return '$' + "{#{variable}:-#{entry.name ? 0 : default_port.fetch(entry.key)}}"
       end
 

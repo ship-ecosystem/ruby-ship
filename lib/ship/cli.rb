@@ -299,7 +299,10 @@ module Ship
       prepare
       browser = project.services.instances.find { |entry| entry.key == "cypress" }
       if browser
-        docker.compose("run", "--rm", *tty, browser.host, "cypress", "run", *args)
+        status = docker.compose("up", "-d", "--wait", project.config.app)
+        return status unless status.zero?
+
+        docker.compose("run", "--rm", *tty, "--entrypoint", "cypress", browser.host, "run", *args)
       elsif project.app.framework == "rails"
         docker.compose("run", "--rm", *tty, "-e", "RAILS_ENV=test", project.config.app, *project.app.console.fetch("rails"), "test", *args)
       else

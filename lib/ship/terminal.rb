@@ -30,7 +30,7 @@ module Ship
     def table(rows)
       return if rows.empty?
 
-      key_width = [rows.map { |label, *_| label.length }.max, 30].min
+      key_width = [rows.map { |label, *_| label.length }.max, 42].min
       rows.each do |label, value, style|
         output.puts("  #{paint(label.ljust(key_width), :key)}  #{paint(value, style || :value)}")
       end

@@ -52,8 +52,13 @@ module Ship
         append_missing(".dockerignore", DOCKER_IGNORE, changes)
         update("ship.json", JSON.pretty_generate(config.data) + "\n", changes) if write_config
         update("docker/ship/Dockerfile", dockerfile, changes)
+        build_ignore = [File.read(path(".dockerignore")).chomp, "", "# Protected build context exclusions", *DOCKER_IGNORE, ""].join("\n")
+        update("docker/ship/Dockerfile.dockerignore", build_ignore, changes)
         update("docker/ship/entrypoint.rb", File.read(File.join(SOURCE, "entrypoint.rb")), changes)
-        update("docker/ship/node/Dockerfile", node_dockerfile, changes) if config.services["frontend"] == "node"
+        if config.services["frontend"] == "node"
+          update("docker/ship/node/Dockerfile", node_dockerfile, changes)
+          update("docker/ship/node/Dockerfile.dockerignore", build_ignore, changes)
+        end
         services.instances.map(&:key).uniq.intersection(%w[garage mongodb]).each do |key|
           Dir.children(File.join(SOURCE, key)).sort.each do |file|
             update("docker/ship/#{key}/#{file}", File.binread(File.join(SOURCE, key, file)), changes)
@@ -148,7 +153,7 @@ module Ship
       version = config.data["packageManagerVersion"]
       tool = package_manager
       if tool == "yarn" && version && !version.start_with?("1.")
-        return "RUN npm install --global corepack && corepack enable && corepack install --global yarn@#{version}\n"
+        return "RUN npm install --global corepack && rm -f /usr/local/bin/yarn /usr/local/bin/yarnpkg && corepack enable && corepack install --global yarn@#{version}\n"
       end
       version ||= { "yarn" => "1.22.22", "pnpm" => "10" }[tool]
       return "" if tool == "npm" && version.nil?
