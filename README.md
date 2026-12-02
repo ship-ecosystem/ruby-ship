@@ -1,175 +1,260 @@
 # Ruby Ship
 
 [![Ruby Ship CI](https://github.com/ship-ecosystem/ruby-ship/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/ship-ecosystem/ruby-ship/actions/workflows/ci.yml)
+[![RubyGems version](https://img.shields.io/gem/v/ruby-ship)](https://rubygems.org/gems/ruby-ship)
+[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE.md)
 
-Set up a Docker development environment for a Ruby app and export production
-releases that follow the shared [Ship specification](https://github.com/ship-ecosystem/spec).
+Docker development environments and portable production releases for Rails,
+Hanami, Sinatra, Roda, and Rack applications. Ruby Ship supplies the Ruby
+runtimes and tooling for the shared `ship.json` configuration, CLI workflow, and
+`ship-release` format. [Ship specification](https://github.com/ship-ecosystem/spec)
+
+## Contents
+
+- [Requirements](#requirements)
+- [Quick start](#quick-start)
+- [Commands](#commands)
+- [Frameworks and runtimes](#frameworks-and-runtimes)
+- [Services](#services)
+- [Configuration](#configuration-shipjson)
+- [Production releases](#production-releases)
+- [HTTPS and reverse proxies](#https-and-reverse-proxies)
+- [Development files and volumes](#development-files-and-volumes)
+- [Extending Ship](#extending-ship)
+- [Architecture](#architecture)
+- [Contributing](#contributing)
+- [License](#license)
+
+## Requirements
+
+- Ruby 3.3 or later and Bundler on the host.
+- Docker Engine or Docker Desktop with Linux containers and Docker Compose.
+- An app with a `Gemfile`, a `Gemfile.lock` with an exact `BUNDLED WITH` version,
+  and a `config.ru`. Include the Linux platforms you build and deploy on in the
+  lockfile.
+- Puma in the app bundle for the default server. Falcon and Thruster have their
+  own gem requirements. [Framework and server setup](docs/standalone-runtimes.md)
 
 ## Quick start
 
-Ruby Ship requires Ruby 3.3 or later on the host and Docker Engine with the
-Compose plugin. The app needs a `Gemfile`, a `Gemfile.lock`, and a `config.ru`.
+Add Ruby Ship to your app's `Gemfile` as a development dependency.
 
-Build and install the gem from this repository:
-
-```sh
-git clone https://github.com/ship-ecosystem/ruby-ship.git
-cd ruby-ship
-gem build ruby-ship.gemspec
-gem install --user-install ruby-ship-0.1.0.gem
-export PATH="$(ruby -rrubygems -e 'print Gem.user_dir')/bin:$PATH"
+```ruby
+gem "ruby-ship", "~> 0.1.0", group: :development, require: false
 ```
 
-Then, from your app directory:
+Install the bundle from the app directory and start the development stack.
 
 ```sh
-ship init
+bundle config set --local path vendor/bundle
+bundle install
+bundle exec ship init
+bundle exec ship up
+bundle exec ship logs --follow
+```
+
+Commit `Gemfile` and `Gemfile.lock` so collaborators can use `bundle install`.
+Keep `.bundle/` and `vendor/bundle/` local. The rest of this guide uses `ship`
+as shorthand for `bundle exec ship`. To try an unpublished checkout from the
+app directory, run `ruby /path/to/ruby-ship/exe/ship init`.
+
+`ship init` detects the framework and walks through the runtime, service
+categories, providers, named instances, frontend tooling, processes, deploy
+commands, Compose service names, external networks, and port publishing. Move
+with the arrow keys and Enter, use Space to toggle multiple selections, press
+Ctrl+U to go back, or Ctrl+C to cancel. Leave optional text fields blank to clear
+those values. Select **None** to disable an optional provider.
+
+`ship up` shows published HTTP endpoints once containers are ready. Use the
+reported address to open the app. For automation, supply choices explicitly.
+
+```sh
+ship init --no-interaction --name warehouse-app --database postgres --cache redis
+ship check
 ship up
-ship logs --follow
 ```
 
-All Ship packages use the `ship` executable name. If you have another Ship
-package installed, run `ruby /path/to/ruby-ship/exe/ship init` from your app
-directory to select Ruby Ship explicitly.
+For Rails, install the matching adapter first and prepare the database with
+`ship rails db:prepare`. You can register the same operation as a one-off deploy
+command. [Rails database setup](docs/services.md#rails-database-setup) · [Deploy commands](docs/deployment.md#deploy-commands)
 
-Use the arrow keys and Enter in the setup dialog. Press Space to toggle service
-categories and published ports, Ctrl+U to go back, or Ctrl+C to cancel.
-Optional text fields can be left blank. `ship init --defaults` uses the app's
-detected settings and any flags you provide.
+### Updating an existing project
 
-Use **Processes to run** to enable a suggested worker or add a custom worker,
-scheduler, or HTTP service. An HTTP process can declare a container port,
-health check, and public URL setting. Use **Deploy commands** for jobs that
-run once per release, such as database migrations.
+Run `bundle update ruby-ship` and then `ship init` in the app directory. The
+wizard starts from saved choices, regenerates the managed Docker files, and
+lists additions, updates, and removals across all four environment files.
+Commit `ship.json`, the generated Compose and `docker/ship/` files, and the two
+`.env` examples. Put local changes in Compose override files and keep your
+private environment files out of Git. [Generated files and environment updates](docs/configuration.md)
 
-Choose host ports separately for development and production. Development
-binds to localhost. Production ports may be public, so leave them clear
-when a reverse proxy reaches the app over the Docker network. Enter `0` for
-an automatically assigned host port. Ship saves the selections in
-`ship.json` and the chosen host port numbers in the matching environment file.
+## Commands
 
-Image builds show a brief progress display and print the full log on failure.
-Use `ship --verbose up` or `ship --verbose run ...` to stream the build log.
+| Command | What it does |
+| --- | --- |
+| `ship init [--defaults]` | Configure the app and generate development and production files |
+| `ship up [--no-build] [--wait-timeout SECONDS]` | Build and start development services, then wait for health checks |
+| `ship down [--volumes]` | Stop development services. `--volumes` also removes named volumes such as database storage |
+| `ship ps [OPTIONS]` | List development containers and published ports |
+| `ship run [-e KEY=VALUE] [--] COMMAND [ARGS…]` | Run a command in a disposable app container, including before startup |
+| `ship exec SERVICE COMMAND [ARGS…]` | Run a command in a running service |
+| `ship shell [SERVICE]` | Open a shell, defaulting to the app service |
+| `ship logs [-f] [--tail N] [SERVICE…]` | Read or follow service logs |
+| `ship db [INSTANCE]` | Open a database client for the primary or named database |
+| `ship bundle [ARGS…]` | Run Bundler inside the app container |
+| `ship ruby [ARGS…]`, `ship rake [ARGS…]` | Run Ruby or Rake under the app bundle |
+| `ship rails [ARGS…]`, `ship hanami [ARGS…]` | Run the selected framework's CLI |
+| `ship npm`, `ship pnpm`, `ship yarn`, `ship bun` | Run frontend package commands in the container |
+| `ship package-manager TOOL [VERSION]` | Set the frontend tool and optional exact version, then regenerate templates |
+| `ship test [ARGS…]` | Run Cypress when selected, Rails tests for Rails, or `rake test` for other apps |
+| `ship check [--compose] [--json]` | Validate project settings offline or also check the generated development Compose model |
+| `ship doctor [--json]` | Check Docker, Compose configuration, and service state |
+| `ship build [--tag TAG] [--platform OS/ARCH] [--no-cache]` | Build the production images |
+| `ship release --tag TAG [--no-env] [--force]` | Build and export a portable release |
+| `ship help [COMMAND]`, `ship --version` | Show usage or the installed version |
 
-## Ruby frameworks and runtimes
+Pass `-C DIRECTORY` before the command to target another project. For a running
+app, framework and Ruby commands use the existing app container. They can also
+run in a disposable container while the stack is stopped.
 
-| Framework | Development entry point | Production |
+### Image build output
+
+Ship shows a progress indicator while Docker builds, hides successful build
+logs, and prints diagnostics on failure. Use `ship --verbose up`,
+`ship --verbose run -- bundle check`, or `ship --verbose build` to stream the
+full build output. Container startup and service logs have their own output.
+
+## Frameworks and runtimes
+
+| Framework | Default development entry point | Production |
 | --- | --- | --- |
-| Ruby on Rails | `bin/rails server` with Puma | Puma or Puma with Thruster |
-| Hanami | `hanami server` | Puma with `config.ru` |
-| Sinatra, Roda, Generic Rack | Puma with `config.ru` | Puma with `config.ru` |
+| Rails (`rails`) | `bin/rails server` with Puma | Puma or Puma with Thruster |
+| Hanami (`hanami`) | `hanami server` | Puma with `config.ru` |
+| Sinatra (`sinatra`), Roda (`roda`), Generic Rack (`rack`) | Puma with `config.ru` | Puma with `config.ru` |
 
-Falcon is available for Rack apps that have `falcon` in their bundle. Ship keeps
-an exact Ruby version from `.ruby-version` or the lockfile. Without an exact
-version, it uses the package's patched release for the selected branch. It
-installs the Bundler version recorded in `Gemfile.lock`. Include the deployment
-platform in the lockfile if it's absent, for example
-`bundle lock --add-platform x86_64-linux aarch64-linux`.
-
-`ship bundle`, `ship ruby`, `ship rake`, `ship rails`, and `ship hanami` run
-commands under the app's bundle. Run `ship rails db:prepare` to initialize a Rails
-database in development. For production, use
-`ship init --deploy-command 'bundle exec rails db:prepare'` to attach the
-database preparation to each deploy.
+Use `ship init --server falcon` for a Rack application with Falcon in its
+bundle. Ship uses the app's Ruby and Bundler declarations to build its image.
+[Runtime selection, version pinning, and health checks](docs/standalone-runtimes.md)
 
 ## Services
 
-| Group | Providers |
+| Group | Built-in providers |
 | --- | --- |
-| Database | PostgreSQL, MySQL, MariaDB, MongoDB, SQL Server, SQLite, ClickHouse |
-| Cache | Redis, Valkey, Memcached |
-| Message broker | RabbitMQ |
-| Local mail | Mailpit |
-| Search | Meilisearch, Elasticsearch, Typesense |
-| Object storage | Garage, SeaweedFS, RustFS, Silo |
-| Real-time messaging | Centrifugo, Mercure, AnyCable for Rails |
-| Browser testing | Selenium, Playwright, Cypress |
-| Frontend tooling | Node.js with npm, pnpm, Yarn, or Bun |
+| `database` | PostgreSQL, MySQL, MariaDB, MongoDB, SQL Server, SQLite, ClickHouse |
+| `cache` | Redis, Valkey, Memcached |
+| `broker` | RabbitMQ |
+| `mail` | Mailpit |
+| `search` | Meilisearch, Elasticsearch, Typesense |
+| `storage` | Garage, SeaweedFS, RustFS, Silo |
+| `broadcasting` | Centrifugo, Mercure, AnyCable for Rails |
+| `testing` | Selenium, Playwright, Cypress |
+| `frontend` | Node.js with npm, pnpm, Yarn, or Bun |
 
-SQLite uses a named volume at `/app/storage`. Rails apps generated with
-SQLite already use that directory. For other apps, set the database path from
-`SHIP_SQLITE_PATH`. For supported relational providers, Rails receives a
-`DATABASE_URL` assembled from the shared `DB_*` settings when the project has
-not set its own URL. Keep your application's own connection and storage config
-for other providers.
-Bundle the adapter for your primary Rails database before starting the stack.
-For PostgreSQL, run `bundle add pg` and use `ship rails db:prepare`.
+Choose one primary provider per group. Use **Other named services** to add
+another provider or instance with its own connection settings and data volume.
+For example, to keep PostgreSQL as the primary database and add ClickHouse,
+run `ship init --defaults --database postgres --add database:clickhouse:warehouse`.
+Once the stack is up, `ship db warehouse` opens its client.
 
-Choose ClickHouse in the Database picker. To use it alongside another
-database, add it through **Other named services** or the command line.
+Enable Solid Queue, Sidekiq, and GoodJob from **Processes to run** when the app
+bundle contains the matching dependencies. Custom workers, schedulers, and
+HTTP services share the app image. [Service setup and connection settings](docs/services.md)
 
-```sh
-ship init --defaults --database postgres --add database:clickhouse:warehouse
-ship up
-ship db warehouse
+## Configuration (`ship.json`)
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/ship-ecosystem/spec/main/schemas/ship.schema.json",
+  "name": "warehouse-app",
+  "framework": "rack",
+  "server": "puma",
+  "port": 3000,
+  "services": { "database": "postgres", "cache": "redis" },
+  "additionalServices": [
+    { "group": "database", "service": "clickhouse", "name": "warehouse" }
+  ],
+  "portPublishing": {
+    "development": ["app:3000"],
+    "production": []
+  }
+}
 ```
 
-The Ruby service receives `CLICKHOUSE_HTTP_URL`, `CLICKHOUSE_HOST`,
-`CLICKHOUSE_PORT`, `CLICKHOUSE_DB`, `CLICKHOUSE_USER`, and
-`CLICKHOUSE_PASSWORD`. The HTTP and native ports are 8123 and 9000, respectively.
-ClickHouse stays on the Compose network unless you include
-`clickhouse:8123` or `clickhouse:9000` in `portPublishing` for that environment.
-Use `clickhouse-warehouse` as the service name for the example above. That
-instance has separate storage and uses variables prefixed with `WAREHOUSE_`.
-Set its `WAREHOUSE_CLICKHOUSE_PASSWORD` in `.env.production` before exporting
-settings.
+Use **Publish development ports** and **Publish production ports** in the
+wizard to choose which endpoints are reachable from the host. Development
+bindings use localhost. A production reverse proxy on Docker can reach HTTP
+services through `externalNetwork`. [Configuration, processes, and environment files](docs/configuration.md)
 
-Ship detects the Solid Queue, GoodJob, and Sidekiq gems and can add their
-worker processes to the stack. Rails owns the Solid Queue, Solid Cache, and
-Solid Cable configuration and migrations. For a Solid Queue worker in
-development, enable the adapter in Rails, configure its queue database, and
-run `ship rails db:prepare` before starting the worker. A Redis or Valkey instance named
-`sidekiq` supplies `SIDEKIQ_REDIS_URL`, which the app can use in its Sidekiq
-client and server configuration. AnyCable uses Rails HTTP RPC at
-`/_anycable`. Configure the Rails Action Cable adapter and client to use AnyCable
-and set the production secret, public URL, and allowed origins.
+Use `build.publicEnv` for public asset configuration, `build.secrets` for
+BuildKit credentials, and `build.npmrc` for private npm registry configuration.
+[Build and frontend settings](docs/build-environment.md)
 
-Select `ship init --frontend node` to use the development Node service. Use
-`ship npm`, `ship pnpm`, `ship yarn`, or `ship bun` for the installed manager.
-For production assets, use `ship init --node-assets`. Ship detects Rails asset
-pipelines, and the lockfile selects the package manager unless you configure it
-explicitly.
-
-## Files and customization
-
-- `ship.json` describes the stack in the shared format. Use `additionalServices`
-  for named instances, `processes` for additional commands from the app image,
-  and `deployCommands` for one-off production commands.
-- Ship regenerates the Compose files and `docker/ship/` templates. Add changes
-  in `docker-compose.override.yml` for development or
-  `docker-compose.production.override.yml` for production.
-- `ship init` lists changes in `.env`, `.env.example`, `.env.production`, and
-  `.env.production.example`. It preserves custom settings and credentials,
-  refreshes generated service connections, and removes unused generated
-  defaults. The example files use blank placeholders for private values.
-  Use `build.publicEnv` for public build
-  inputs and `.ship-secrets/NAME` with `build.secrets` for temporary BuildKit
-  secrets. When enabled, `build.npmrc` uses `.ship-secrets/npmrc`.
-- `ship check` validates configuration offline. Add `--compose` to validate
-  the generated development stack. `ship doctor` checks Docker and shows the
-  state of running services. Both accept `--json` for scripting.
-- An explicit `extensions` entry can load a trusted local Ruby service
-  definition. See [the extension format](docs/extensions.md).
-
-## Production
+## Production releases
 
 ```sh
-ship build
-ship release --tag 1.0.0
+ship check
+ship release --tag 1.2.0 --no-env
 ```
 
-The release lands in `dist/ship/1.0.0`. It contains the Compose configuration,
-built image archives and their checksums, digest-pinned registry references,
-and a release manifest. Use `--no-env` to supply settings on the destination.
-The release README includes image loading, deployment commands, and startup.
+The release goes to `dist/ship/1.2.0` with a standalone Compose file, image
+archives, their checksums, digest-pinned registry image references, and a
+`release.json` manifest. If you configure deploy commands, Ship includes
+`deploy-commands.sh`. With `--no-env`, provision runtime settings on the
+destination. [Build, transfer, and deploy an app release](docs/deployment.md)
 
-## Verify changes
+## HTTPS and reverse proxies
 
-Run `ruby test/contract.rb` and `ruby test/terminal.rb` from this checkout.
-With Docker and the sibling spec's Node dependencies installed, run
-`test/docker-smoke.sh ../com.ship.spec` for an end-to-end Rack and ClickHouse
-test that checks the config and the exported release against the spec.
+Use an HTTPS reverse proxy for public deployments. Create a Docker network for
+it and set `externalNetwork` in `ship.json`. Ship attaches HTTP endpoints to
+that network. Set `APP_URL` to the public HTTPS URL in `.env.production` and
+configure the app's allowed hosts, forwarded headers, and WebSocket settings
+as needed. [Reverse proxy and deployment setup](docs/deployment.md#https-and-external-networks)
 
-Run `test/framework-smoke.sh rails` to scaffold and boot a disposable Rails
-project, or substitute `hanami`, `sinatra`, or `roda`. This test uses Bundler
-and RubyGems on the host to prepare the throwaway application.
+## Development files and volumes
+
+The development app mounts the project at `/app`. On Linux, Ship builds the
+default development user with the host UID/GID so app commands can write to
+the checkout. Use `ship init --defaults --no-host-user` for UID/GID 1000.
+For Vite, enable the Node service and configure the dev server to listen on
+`0.0.0.0`. [Frontend development](docs/build-environment.md#frontend-development)
+
+Use a distinct project name and host ports for each checkout you run at the
+same time. In the publishing wizard, select port `0` to let Docker choose an
+available host port. Find the assigned port in `ship up` or `ship ps`.
+
+Keep backups of database and other persistent volumes before running
+`ship down --volumes` or changing providers. Use the database's own backup
+and restore tools for live data. A portable release carries images and
+configuration. Back up and move data separately. [Volumes and data](docs/deployment.md#volumes-and-data)
+
+## Extending Ship
+
+Add app-specific Docker settings in `docker-compose.override.yml` or
+`docker-compose.production.override.yml`. For reusable service definitions,
+register a trusted Ruby file in `extensions`. [Service extensions](docs/extensions.md)
+
+## Architecture
+
+`exe/ship` loads the command line from `lib/ship/cli.rb`. `setup.rb` collects
+selections, `application.rb` adapts Ruby apps, and `services.rb` loads the
+built-in catalog in `templates/services.json`. `project.rb`, `compose.rb`, and
+`environment_files.rb` generate the stack and settings. `release.rb` exports
+production bundles. The `schema/` files mirror the shared Ship contracts.
+
+## Contributing
+
+From this checkout, run the contract and terminal checks.
+
+```sh
+ruby test/contract.rb
+ruby test/terminal.rb
+```
+
+With Docker and the spec checkout's Node dependencies installed, run
+`test/docker-smoke.sh ../com.ship.spec` to exercise a Rack app, ClickHouse, and a
+portable production release. Run `test/framework-smoke.sh rails` in an isolated
+Ruby gem environment to test a disposable Rails app. The same script accepts
+`hanami`, `sinatra`, or `roda`. [Maintainer release guide](docs/releasing.md)
+
+## License
+
+Ruby Ship is available under the MIT license. [License text](LICENSE.md)
