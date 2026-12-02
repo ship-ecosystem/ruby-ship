@@ -99,23 +99,26 @@ module Ship
       compose = { "name" => config.name, "services" => stack }
       compose["volumes"] = volumes.uniq.sort.to_h { |name| [name, {}] } unless volumes.empty?
       compose["networks"] = { "default" => {} }.merge(external) unless external.empty?
-      if production
-        secrets = config.data.fetch("build", {}).fetch("secrets", []).to_h { |name| [name, { "file" => "./.ship-secrets/#{name}" }] }
-        if config.data.dig("build", "npmrc")
+      add_build_secrets(compose, main, infrastructure)
+      compose
+    end
+
+    def add_build_secrets(compose, main, infrastructure)
+      app_secrets = config.data.fetch("build", {}).fetch("secrets", []).dup
+      secrets = app_secrets.to_h { |name| [name, { "file" => "./.ship-secrets/#{name}" }] }
+      if config.data.dig("build", "npmrc")
+        if production && app.node?
           secrets["ship_npmrc"] = { "file" => "./.ship-secrets/npmrc" }
-        end
-        unless secrets.empty?
-          compose["secrets"] = secrets
-          main.fetch("build")["secrets"] = secrets.keys
-        end
-      elsif config.data.dig("build", "npmrc")
-        compose["secrets"] = { "ship_npmrc" => { "file" => "./.ship-secrets/npmrc" } }
-        infrastructure.values.select { |service| service.dig("build", "dockerfile") == "docker/ship/node/Dockerfile" }.each do |node|
+          app_secrets << "ship_npmrc"
+        elsif !production && config.services["frontend"] == "node"
+          secrets["ship_npmrc"] = { "file" => "./.ship-secrets/npmrc" }
+          node = infrastructure.fetch(config.renames.fetch("node", "node"))
           node["secrets"] = ["ship_npmrc"]
           node["environment"]["NPM_CONFIG_USERCONFIG"] = "/run/secrets/ship_npmrc"
         end
       end
-      compose
+      compose["secrets"] = secrets unless secrets.empty?
+      main.fetch("build")["secrets"] = app_secrets unless app_secrets.empty?
     end
 
     def app_service(infrastructure)

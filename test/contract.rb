@@ -36,6 +36,21 @@ Dir.mktmpdir("ruby-ship-") do |root|
   File.open(project.path(".env"), "a") { |file| file.puts("USER_SETTING=preserve-me") }
   project.regenerate
   assert("Regeneration must preserve local settings") { File.read(project.path(".env")).include?("USER_SETTING=preserve-me") }
+
+  File.write(project.path("package.json"), JSON.generate("packageManager" => "pnpm@10.12.1"))
+  File.write(project.path("pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+  build = { "secrets" => ["BUNDLE_GEMS__EXAMPLE__COM"], "npmrc" => true }
+  assets = Ship::Project.new(Ship::Config.new(root, data.merge("nodeAssets" => true, "build" => build)))
+  assets.regenerate
+  image = File.read(project.path("docker/ship/Dockerfile"))
+  assert("Node tooling must honor the package manager version") { image.include?("pnpm@10.12.1") }
+  assert("Bundler must receive its temporary build secret") { image.match?(/env=BUNDLE_GEMS__EXAMPLE__COM,required=true bundle install/) }
+  assert("Build credentials must never be mounted at app runtime") do
+    [assets.development, assets.production].all? do |compose|
+      model = compose.model.fetch("services").fetch("app")
+      !model.key?("secrets") && !model.fetch("environment").key?("BUNDLE_GEMS__EXAMPLE__COM")
+    end
+  end
 end
 
 contracts = JSON.parse(File.read(File.join(Ship::Config::ROOT, "schema/service-environment.json")))
@@ -48,8 +63,6 @@ contracts.each do |key, keys|
   end
 end
 
-puts "Ruby Ship configuration, Compose generation, and service contracts passed."
-
 entrypoint = File.join(Ship::Config::ROOT, "templates", "entrypoint.rb")
 settings = { "RAILS_ENV" => "production", "SHIP_DATABASE" => "sqlite", "DATABASE_URL" => nil,
              "DB_HOST" => nil, "SHIP_SQLITE_PATH" => "/app/storage/production.sqlite3" }
@@ -57,3 +70,5 @@ output, status = Open3.capture2(settings, RbConfig.ruby, entrypoint, RbConfig.ru
 assert("Rails production SQLite must use persistent storage") { status.success? && output == "sqlite3:/app/storage/production.sqlite3" }
 output, status = Open3.capture2(settings.merge("RAILS_ENV" => "test"), RbConfig.ruby, entrypoint, RbConfig.ruby, "-e", 'print ENV["DATABASE_URL"]')
 assert("Rails tests must keep their own SQLite configuration") { status.success? && output.empty? }
+
+puts "Ruby Ship configuration, Compose generation, and service contracts passed."

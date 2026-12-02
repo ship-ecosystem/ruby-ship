@@ -144,13 +144,33 @@ module Ship
     end
 
     def package_manager
-      config.data["packageManager"] || %w[pnpm yarn bun].find do |name|
+      config.data["packageManager"] || declared_manager&.[](1) || %w[pnpm yarn bun].find do |name|
         { "pnpm" => %w[pnpm-lock.yaml], "yarn" => %w[yarn.lock], "bun" => %w[bun.lock bun.lockb] }.fetch(name).any? { |file| app.file?(file) }
       end || "npm"
     end
 
+    def declared_manager
+      return @declared_manager if defined?(@declared_manager)
+      return unless app.file?("package.json") && (app.node? || config.services["frontend"] == "node")
+
+      @declared_manager = /\A(npm|pnpm|yarn|bun)@(\d+\.\d+\.\d+)(?:\+[^\s]+)?\z/.match(asset_manifest["packageManager"].to_s)
+    end
+
+    def asset_manifest
+      @asset_manifest ||= JSON.parse(File.read(path("package.json"))).tap do |data|
+        raise Error, "package.json must contain an object." unless data.is_a?(Hash)
+      end
+    rescue JSON::ParserError
+      raise Error, "package.json contains invalid JSON."
+    end
+
+    def package_manager_version
+      configured = config.data["packageManagerVersion"]
+      configured || (declared_manager[2] if declared_manager&.[](1) == package_manager)
+    end
+
     def install_package_manager
-      version = config.data["packageManagerVersion"]
+      version = package_manager_version
       tool = package_manager
       if tool == "yarn" && version && !version.start_with?("1.")
         return "RUN npm install --global corepack && rm -f /usr/local/bin/yarn /usr/local/bin/yarnpkg && corepack enable && corepack install --global yarn@#{version}\n"
@@ -165,7 +185,7 @@ module Ship
     def dockerfile
       node = app.node?
       manager = package_manager
-      version = config.data["packageManagerVersion"]
+      version = package_manager_version
       install = {
         "npm" => "npm ci", "pnpm" => "pnpm install --frozen-lockfile",
         "yarn" => version&.start_with?("1.") ? "yarn install --frozen-lockfile" : "yarn install --immutable",
@@ -175,6 +195,7 @@ module Ship
       public_names = config.data.fetch("build", {}).fetch("publicEnv", {}).keys
       secret_names = config.data.fetch("build", {}).fetch("secrets", [])
       mounts = secret_names.map { |name| "--mount=type=secret,id=#{name},env=#{name},required=true" }
+      bundle_run = "RUN #{mounts.join(' ')}".rstrip
       npm_install = install
       if config.data.dig("build", "npmrc")
         npm_install = "NPM_CONFIG_USERCONFIG=/run/secrets/ship_npmrc #{install}"
@@ -185,8 +206,8 @@ module Ship
       if node
         asset_steps << "#{run} #{npm_install}"
         if !app.assets? && !app.gem?("vite_rails")
-          package = JSON.parse(File.read(path("package.json")))
-          asset_steps << "#{run} #{manager} run build" if package.fetch("scripts", {}).key?("build")
+          scripts = asset_manifest["scripts"]
+          asset_steps << "#{run} #{manager} run build" if scripts.is_a?(Hash) && scripts.key?("build")
         end
       end
       asset_steps << "#{run} SECRET_KEY_BASE_DUMMY=1 bundle exec rails assets:precompile" if app.assets?
@@ -219,14 +240,14 @@ module Ship
         #{node_copy}COPY --chown=ship Gemfile Gemfile.lock ./
         COPY --chown=ship . .
         USER ship
-        RUN bundle install
+        #{bundle_run} bundle install
         ENV BUNDLE_FROZEN=false
 
         FROM base AS production-build
         #{node_copy}ENV BUNDLE_WITHOUT=development:test #{app.env_name}=production
         COPY Gemfile Gemfile.lock ./
         COPY . .
-        RUN bundle install && rm -rf /usr/local/bundle/cache
+        #{bundle_run} bundle install && rm -rf /usr/local/bundle/cache
         #{public_names.map { |name| "ARG #{name}" }.join("\n")}
         #{asset_steps.join("\n")}
         #{node_cleanup}
