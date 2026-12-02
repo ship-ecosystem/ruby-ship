@@ -26,11 +26,11 @@ module Ship
     USAGE = {
       "init" => "[--defaults] [--framework KEY] [--server KEY] [--database KEY] [--analytics KEY]",
       "package-manager" => "npm|pnpm|yarn|bun [VERSION]",
-      "up" => "[--no-build] [--wait-timeout SECONDS]",
-      "down" => "[--volumes] [OPTIONS]", "ps" => "[OPTIONS]", "run" => "[-e KEY=VALUE] [--] COMMAND [ARGS…]",
+      "up" => "[--verbose] [--no-build] [--wait-timeout SECONDS]",
+      "down" => "[--volumes] [OPTIONS]", "ps" => "[OPTIONS]", "run" => "[--verbose] [-e KEY=VALUE] [--] COMMAND [ARGS…]",
       "exec" => "SERVICE COMMAND [ARGS…]", "shell" => "[SERVICE]", "logs" => "[-f] [--tail N] [SERVICE…]",
       "db" => "[INSTANCE]", "check" => "[--json] [--compose]", "doctor" => "[--json]",
-      "build" => "[--platform OS/ARCH]", "release" => "TAG [--no-env] [--force] [--platform OS/ARCH]"
+      "build" => "[--verbose] [--platform OS/ARCH]", "release" => "TAG [--verbose] [--no-env] [--force] [--platform OS/ARCH]"
     }.freeze
 
     def initialize(terminal: Terminal.new, root: Dir.pwd)
@@ -39,9 +39,13 @@ module Ship
 
     def run(arguments)
       args = arguments.dup
-      while %w[--root -C].include?(args.first)
-        args.shift
-        @root = File.expand_path(args.shift || raise(Error, "--root requires a directory."), @root)
+      @verbose_builds = false
+      while %w[--root -C --verbose -v].include?(args.first)
+        if %w[--verbose -v].include?(args.shift)
+          @verbose_builds = true
+        else
+          @root = File.expand_path(args.shift || raise(Error, "--root requires a directory."), @root)
+        end
       end
       command = args.shift || "help"
       return version if %w[--version -V version].include?(command)
@@ -91,7 +95,8 @@ module Ship
           ])
         end
       else
-        @terminal.table([["Usage", "ship [-C DIRECTORY] COMMAND [ARGS…]"]])
+        @terminal.table([["Usage", "ship [-C DIRECTORY] [--verbose] COMMAND [ARGS…]"],
+                         ["-v, --verbose", "Stream image build output"]])
         commands = COMMANDS.transform_values(&:dup)
         data = Config.read(@root, required: false)
         framework = Application.new(Config.new(@root, data)).framework
@@ -168,17 +173,24 @@ module Ship
     end
 
     def up(args)
-      flags = ["--build"]
+      build = true
       timeout = 180
       OptionParser.new do |cli|
-        cli.on("--no-build") { flags.clear }
+        cli.on("--no-build") { build = false }
+        cli.on("-v", "--verbose") { @verbose_builds = true }
         cli.on("--wait-timeout SECONDS", Integer) { |value| timeout = value }
       end.parse!(args)
       raise Error, "Unexpected arguments to up." unless args.empty? && timeout.positive?
 
       prepare
       @terminal.title("Starting #{project.config.name}")
-      status = docker.compose("up", "-d", *flags, "--wait", "--wait-timeout", timeout.to_s)
+      return start_stack(docker, timeout) unless build
+
+      with_development_images { |prepared| start_stack(prepared, timeout) }
+    end
+
+    def start_stack(prepared, timeout)
+      status = prepared.compose("up", "--no-build", "-d", "--wait", "--wait-timeout", timeout.to_s)
       if status.zero?
         @terminal.status("Development stack is ready.")
         @terminal.table(project.development.http.filter_map do |entry|
@@ -205,19 +217,21 @@ module Ship
         @terminal.title("#{project.config.name} · Logs") if @terminal.interactive?
         docker.compose("logs", *args)
       when "run"
-        raise Error, "Usage: ship run [-e KEY=VALUE] COMMAND [ARGS…]" if args.empty?
-
-        prepare
         flags = []
-        while %w[-e --env].include?(args.first) || args.first&.start_with?("--env=")
+        while %w[-e --env --verbose -v].include?(args.first) || args.first&.start_with?("--env=")
           flag = args.shift
+          if %w[--verbose -v].include?(flag)
+            @verbose_builds = true
+            next
+          end
           flags << flag
           flags << (args.shift || raise(Error, "#{flag} requires a value.")) unless flag.include?("=")
         end
         args.shift if args.first == "--"
         raise Error, "Provide a command to ship run." if args.empty?
 
-        docker.compose("run", "--rm", *tty, *flags, project.config.app, *args)
+        prepare
+        run_once(project.config.app, *args, flags: flags, rebuild: true)
       when "exec"
         service, *argv = args
         raise Error, "Usage: ship exec SERVICE COMMAND [ARGS…]" if argv.empty?
@@ -237,6 +251,16 @@ module Ship
     end
 
     def tty = @terminal.interactive? ? [] : ["-T"]
+
+    def with_development_images(*targets, rebuild: true, &action)
+      docker.with_development_images(*targets, terminal: @terminal, verbose: @verbose_builds, rebuild: rebuild, &action)
+    end
+
+    def run_once(service, *command, flags: [], rebuild: false)
+      with_development_images(service, rebuild: rebuild) do |prepared|
+        prepared.compose("run", "--rm", *tty, *flags, service, *command)
+      end
+    end
 
     def exec_service(service, *command)
       command = project.app.exec_command(command) if service == project.config.app
@@ -270,7 +294,7 @@ module Ship
       if ok && !running.strip.empty?
         exec_service(project.config.app, *prefix, *args)
       else
-        docker.compose("run", "--rm", *tty, project.config.app, *prefix, *args)
+        run_once(project.config.app, *prefix, *args)
       end
     end
 
@@ -284,7 +308,7 @@ module Ship
       if ok && !running.strip.empty?
         exec_service(service, command, *args)
       else
-        docker.compose("run", "--rm", *tty, service, command, *args)
+        run_once(service, command, *args)
       end
     end
 
@@ -304,14 +328,16 @@ module Ship
       prepare
       browser = project.services.instances.find { |entry| entry.key == "cypress" }
       if browser
-        status = docker.compose("up", "-d", "--wait", project.config.app)
+        status = with_development_images(project.config.app, rebuild: false) do |prepared|
+          prepared.compose("up", "--no-build", "-d", "--wait", project.config.app)
+        end
         return status unless status.zero?
 
-        docker.compose("run", "--rm", *tty, "--entrypoint", "cypress", browser.host, "run", *args)
+        run_once(browser.host, "run", *args, flags: ["--entrypoint", "cypress"])
       elsif project.app.framework == "rails"
-        docker.compose("run", "--rm", *tty, "-e", "RAILS_ENV=test", project.config.app, *project.app.console.fetch("rails"), "test", *args)
+        run_once(project.config.app, *project.app.console.fetch("rails"), "test", *args, flags: ["-e", "RAILS_ENV=test"])
       else
-        docker.compose("run", "--rm", *tty, "-e", "#{project.app.env_name}=test", project.config.app, "bundle", "exec", "rake", "test", *args)
+        run_once(project.config.app, "bundle", "exec", "rake", "test", *args, flags: ["-e", "#{project.app.env_name}=test"])
       end
     end
 
@@ -374,7 +400,7 @@ module Ship
 
     def production(command, args)
       require_relative "release"
-      Release.new(project, @terminal).run(command, args)
+      Release.new(project, @terminal).run(command, args, verbose: @verbose_builds)
     end
   end
 end

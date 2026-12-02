@@ -41,6 +41,33 @@ module Ship
       output.puts(paint(text, :heading))
     end
 
+    def build_progress(message, log)
+      unless interactive? && color? && !ENV.key?("CI")
+        output.puts(message)
+        output.flush
+        return yield nil
+      end
+
+      frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏".chars.cycle
+      clear = "\r\e[2K"
+      update = lambda do
+        _, columns = output.winsize
+        width = columns.positive? ? [columns - 1, 1].max : 79
+        title = "#{frames.next} #{message}".byteslice(0, width).scrub
+        detail = "  #{recent_build_activity(log)}".byteslice(0, width).scrub
+        output.print(clear, paint(title, :title), "\n", clear, paint(detail, :muted), "\e[1A")
+        output.flush
+      end
+      update.call
+      yield update
+    ensure
+      if update
+        output.print("\n", clear, "\e[1A", clear)
+        output.puts(message)
+        output.flush
+      end
+    end
+
     def screen
       output.print("\e[?1049h\e[?25l")
       output.flush
@@ -55,6 +82,20 @@ module Ship
     end
 
     private
+
+    def recent_build_activity(log)
+      size = log.size
+      length = [8192, size].min
+      return "" if length.zero?
+
+      tail = log.pread(length, size - length).force_encoding(Encoding::UTF_8).scrub
+      tail.gsub(/\e(?:\][^\a\e]*(?:\a|\e\\)|\[[0-?]*[ -\/]*[@-~])/, "")
+          .split(/[\r\n]/).reverse_each do |line|
+        activity = line.gsub(/[[:cntrl:]]/, " ").strip
+        return activity unless activity.empty?
+      end
+      ""
+    end
 
     def select(prompt, options, default, back)
       index = options.index { |value, _| value == default } || 0

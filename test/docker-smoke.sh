@@ -8,6 +8,7 @@ project=$(mktemp -d "${TMPDIR:-/tmp}/ruby-ship-smoke.XXXXXX")
 name=$(basename "$project" | tr '[:upper:].' '[:lower:]-')
 ship() { ruby "$repo/exe/ship" -C "$project" "$@"; }
 release=$project/dist/ship/integration
+build_log=$(mktemp)
 
 cleanup() {
   if [[ -f $release/docker-compose.yml ]]; then
@@ -17,6 +18,7 @@ cleanup() {
     ship down --volumes || true
   fi
   rm -rf -- "$project"
+  rm -f -- "$build_log"
 }
 trap cleanup EXIT
 
@@ -25,7 +27,26 @@ ship init --no-interaction --name "$name" --analytics clickhouse --publish-ports
 node "$spec/tools/check-ship-json.mjs" "$project/ship.json"
 printf 'APP_PORT=0\n' >> "$project/.env"
 ship check --compose
-ship up
+ship up > "$build_log" 2>&1 || { cat "$build_log"; exit 1; }
+cat "$build_log"
+grep -q 'Building development images' "$build_log"
+if grep -Eq '^#[0-9]+ ' "$build_log"; then exit 1; fi
+ship run -- ruby -e 'puts "One-off command ran"' > "$build_log" 2>&1 || { cat "$build_log"; exit 1; }
+grep -qx 'One-off command ran' "$build_log"
+if grep -Eq '^#[0-9]+ ' "$build_log"; then cat "$build_log"; exit 1; fi
+ship --verbose run -- ruby -e 'puts "Verbose one-off ran"' > "$build_log" 2>&1 || { cat "$build_log"; exit 1; }
+grep -qx 'Verbose one-off ran' "$build_log"
+grep -Eq '^#[0-9]+ ' "$build_log"
+cat > "$project/docker-compose.override.yml" <<'YAML'
+services:
+  app:
+    build:
+      dockerfile: ship-missing-dockerfile
+YAML
+if ship run -- ruby -e 'puts "Unexpected command"' > "$build_log" 2>&1; then cat "$build_log"; exit 1; fi
+grep -q 'ship-missing-dockerfile' "$build_log"
+if grep -q 'Unexpected command' "$build_log"; then cat "$build_log"; exit 1; fi
+rm "$project/docker-compose.override.yml"
 ship exec app curl -fsS http://127.0.0.1:3000/ | grep -q 'Ruby Ship works'
 echo 'SELECT 42' | ship db clickhouse | grep -qx 42
 ship down --volumes

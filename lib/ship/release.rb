@@ -13,13 +13,13 @@ module Ship
       @project, @terminal = project, terminal
     end
 
-    def run(command, args)
-      options = {}
+    def run(command, args, verbose: false)
+      options = { verbose: verbose }
       OptionParser.new do |cli|
         cli.on("--tag TAG", String) { |tag| options[:tag] = tag }
         cli.on("--platform PLATFORM", String) { |platform| options[:platform] = platform }
         cli.on("--no-cache") { options[:no_cache] = true }
-        cli.on("--verbose") { options[:verbose] = true }
+        cli.on("-v", "--verbose") { options[:verbose] = true }
         if command == "release"
           cli.on("--no-env") { options[:no_env] = true }
           cli.on("--force") { options[:force] = true }
@@ -97,12 +97,8 @@ module Ship
 
       flags = ["--pull"]
       flags << "--no-cache" if options[:no_cache]
-      flags.unshift("--progress", "plain") if options[:verbose]
-      if options[:verbose]
-        result = docker.compose("--progress", "plain", "build", *flags.drop(2), *owners)
-      else
-        result = docker.compose("build", *flags, *owners)
-      end
+      result = docker.build(*flags, *owners, terminal: @terminal,
+        message: "Building production images for #{@project.config.name}…", verbose: options[:verbose])
       raise Error, "The Docker image build failed." unless result.zero?
     end
 

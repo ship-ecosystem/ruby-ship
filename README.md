@@ -39,6 +39,9 @@ Use the arrow keys and Enter in the setup dialog. Use Ctrl+U to go back or
 Ctrl+C to cancel. Optional text fields can be left blank. `ship init --defaults`
 uses the app's detected settings and any flags you provide.
 
+Image builds show a brief progress display and print the full log on failure.
+Use `ship --verbose up` or `ship --verbose run ...` to stream the build log.
+
 ## Ruby frameworks and runtimes
 
 | Framework | Development entry point | Production |
