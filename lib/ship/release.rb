@@ -125,7 +125,8 @@ module Ship
           if !pull.empty? && !docker.compose("pull", *pull).zero?
             raise Error, "Pulling the release's infrastructure images failed."
           end
-          Dir.mktmpdir(".release-", parent) do |stage|
+          stage = Dir.mktmpdir(".release-", parent)
+          begin
             manifest = package(docker, stage, tag, model, groups, owners, source, options)
             if File.exist?(destination)
               replace(stage, destination, parent)
@@ -137,6 +138,8 @@ module Ship
                              ["Built images", manifest.fetch("images").length.to_s],
                              ["Registry images", manifest.fetch("pulledImages").length.to_s]])
             @terminal.status("This release contains production settings in .env.", :warning) unless options[:no_env]
+          ensure
+            FileUtils.remove_entry(stage) if File.exist?(stage)
           end
         end
       end
