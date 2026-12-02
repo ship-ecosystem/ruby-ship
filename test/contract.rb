@@ -1,5 +1,6 @@
 require "tmpdir"
 require "fileutils"
+require "open3"
 require_relative "../lib/ship"
 
 def assert(message, &check)
@@ -48,3 +49,11 @@ contracts.each do |key, keys|
 end
 
 puts "Ruby Ship configuration, Compose generation, and service contracts passed."
+
+entrypoint = File.join(Ship::Config::ROOT, "templates", "entrypoint.rb")
+settings = { "RAILS_ENV" => "production", "SHIP_DATABASE" => "sqlite", "DATABASE_URL" => nil,
+             "DB_HOST" => nil, "SHIP_SQLITE_PATH" => "/app/storage/production.sqlite3" }
+output, status = Open3.capture2(settings, RbConfig.ruby, entrypoint, RbConfig.ruby, "-e", 'print ENV["DATABASE_URL"]')
+assert("Rails production SQLite must use persistent storage") { status.success? && output == "sqlite3:/app/storage/production.sqlite3" }
+output, status = Open3.capture2(settings.merge("RAILS_ENV" => "test"), RbConfig.ruby, entrypoint, RbConfig.ruby, "-e", 'print ENV["DATABASE_URL"]')
+assert("Rails tests must keep their own SQLite configuration") { status.success? && output.empty? }
