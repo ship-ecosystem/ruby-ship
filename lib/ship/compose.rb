@@ -258,8 +258,8 @@ module Ship
 
     def legacy_ports(stack)
       ports = []
-      ports << [config.app, config.port, "tcp"] if !production || config.data["publishPorts"]
       unless production
+        ports << [config.app, config.port, "tcp"]
         services.instances.each do |entry|
           next unless stack.key?(entry.host)
 

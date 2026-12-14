@@ -13,7 +13,7 @@ module Ship
     PORT = /\A[A-Za-z0-9][A-Za-z0-9_.-]*:([1-9][0-9]{0,4})(?:\/(?:udp|sctp))?\z/
     ENV_NAME = /\A[A-Za-z_][A-Za-z0-9_]*\z/
     KEYS = %w[$schema name framework server port services additionalServices serviceNames
-              externalNetwork publishPorts portPublishing extensions siloImage hostUser deployCommands
+              externalNetwork portPublishing extensions siloImage hostUser deployCommands
               processes mongodbMode node nodeAssets build packageManager packageManagerVersion].freeze
 
     attr_reader :data, :root
@@ -81,7 +81,7 @@ module Ship
           !networks.all? { |value| value.is_a?(String) && NETWORK.match?(value) })
         problems << "externalNetwork must be a network name or a nonempty list of unique network names."
       end
-      %w[hostUser nodeAssets publishPorts].each do |key|
+      %w[hostUser nodeAssets].each do |key|
         problems << "#{key} must be a boolean." if data.key?(key) && ![true, false].include?(data[key])
       end
       if data.key?("portPublishing")

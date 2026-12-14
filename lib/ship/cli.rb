@@ -94,8 +94,7 @@ module Ship
             ["--process-definition NAME=JSON", "Set a process with HTTP or health metadata"],
             ["--external-network NAME", "Attach HTTP endpoints to an existing network"],
             ["--publish-development SERVICE:PORT", "Select development host ports"],
-            ["--publish-production SERVICE:PORT", "Select production host ports"],
-            ["--publish-ports", "Publish the app port in production"]
+            ["--publish-production SERVICE:PORT", "Select production host ports"]
           ])
         end
       else
@@ -131,7 +130,6 @@ module Ship
         cli.on("--port NUMBER", Integer) { |value| options[:config]["port"] = value }
         cli.on("--[no-]node-assets") { |value| options[:config]["nodeAssets"] = value }
         cli.on("--[no-]host-user") { |value| options[:config]["hostUser"] = value }
-        cli.on("--[no-]publish-ports") { |value| options[:config]["publishPorts"] = value }
         %w[development production].each do |environment|
           cli.on("--publish-#{environment} SERVICE:PORT", String) do |value|
             explicit = (options[:publish][environment] ||= [])

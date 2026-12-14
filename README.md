@@ -188,6 +188,11 @@ Use `build.publicEnv` for public asset configuration, `build.secrets` for
 BuildKit credentials, and `build.npmrc` for private npm registry configuration.
 [Build and frontend settings](docs/build-environment.md)
 
+If you previously used `publishPorts` or `--publish-ports`, use
+`portPublishing` or `--publish-production app:3000` instead. Without a
+`portPublishing` setting, development uses the default mappings and production
+publishes no ports.
+
 ## Production releases
 
 ```sh
