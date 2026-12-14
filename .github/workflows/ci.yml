@@ -34,7 +34,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: ship-ecosystem/spec
-          ref: 5873c7943f0d5d968c2e2ba8444002665864555b
+          ref: 9d5506482e1bd4b9eac5c4700bc5ef923ed8367e
           path: spec
       - uses: actions/setup-node@v6
         with:
