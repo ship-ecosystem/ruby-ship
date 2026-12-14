@@ -14,12 +14,14 @@ runtimes and tooling for the shared `ship.json` configuration, CLI workflow, and
 - [Requirements](#requirements)
 - [Quick start](#quick-start)
 - [Commands](#commands)
-- [Frameworks and runtimes](#frameworks-and-runtimes)
 - [Services](#services)
-- [Configuration](#configuration-shipjson)
+  - [Frameworks and runtimes](#frameworks-and-runtimes)
+- [Configuration (`ship.json`)](#configuration-shipjson)
 - [Production releases](#production-releases)
-- [HTTPS and reverse proxies](#https-and-reverse-proxies)
+- [HTTPS / TLS](#https--tls)
+- [Backing up data volumes](#backing-up-data-volumes)
 - [Development files and volumes](#development-files-and-volumes)
+- [Customizing the stack](#customizing-the-stack)
 - [Extending Ship](#extending-ship)
 - [Architecture](#architecture)
 - [Contributing](#contributing)
@@ -85,7 +87,9 @@ wizard starts from saved choices, regenerates the managed Docker files, and
 lists additions, updates, and removals across all four environment files.
 Commit `ship.json`, the generated Compose and `docker/ship/` files, and the two
 `.env` examples. Put local changes in Compose override files and keep your
-private environment files out of Git. [Generated files and environment updates](docs/configuration.md)
+private environment files out of Git. Replace any old `publishPorts` setting
+with [explicit port lists](#configuration-shipjson), then run `ship check --compose`.
+[Generated files and environment updates](docs/configuration.md)
 
 ## Commands
 
@@ -123,18 +127,6 @@ logs, and prints diagnostics on failure. Use `ship --verbose up`,
 `ship --verbose run -- bundle check`, or `ship --verbose build` to stream the
 full build output. Container startup and service logs have their own output.
 
-## Frameworks and runtimes
-
-| Framework | Default development entry point | Production |
-| --- | --- | --- |
-| Rails (`rails`) | `bin/rails server` with Puma | Puma or Puma with Thruster |
-| Hanami (`hanami`) | `hanami server` | Puma with `config.ru` |
-| Sinatra (`sinatra`), Roda (`roda`), Generic Rack (`rack`) | Puma with `config.ru` | Puma with `config.ru` |
-
-Use `ship init --server falcon` for a Rack application with Falcon in its
-bundle. Ship uses the app's Ruby and Bundler declarations to build its image.
-[Runtime selection, version pinning, and health checks](docs/standalone-runtimes.md)
-
 ## Services
 
 | Group | Built-in providers |
@@ -158,6 +150,18 @@ Once the stack is up, `ship db warehouse` opens its client.
 Enable Solid Queue, Sidekiq, and GoodJob from **Processes to run** when the app
 bundle contains the matching dependencies. Custom workers, schedulers, and
 HTTP services share the app image. [Service setup and connection settings](docs/services.md)
+
+### Frameworks and runtimes
+
+| Framework | Default development entry point | Production |
+| --- | --- | --- |
+| Rails (`rails`) | `bin/rails server` with Puma | Puma or Puma with Thruster |
+| Hanami (`hanami`) | `hanami server` | Puma with `config.ru` |
+| Sinatra (`sinatra`), Roda (`roda`), Generic Rack (`rack`) | Puma with `config.ru` | Puma with `config.ru` |
+
+Use `ship init --server falcon` for a Rack application with Falcon in its
+bundle. Ship uses the app's Ruby and Bundler declarations to build its image.
+[Runtime selection, version pinning, and health checks](docs/standalone-runtimes.md)
 
 ## Configuration (`ship.json`)
 
@@ -197,22 +201,45 @@ publishes no ports.
 
 ```sh
 ship check
+ship build
 ship release --tag 1.2.0 --no-env
 ```
+
+### `.env.production`
+
+Set the release's runtime credentials and public URLs here. By default, the
+release includes this file as its own `.env`. With `--no-env`, provide the
+settings on the deployment host.
+
+### Release artifact contents
 
 The release goes to `dist/ship/1.2.0` with a standalone Compose file, image
 archives, their checksums, digest-pinned registry image references, and a
 `release.json` manifest. If you configure deploy commands, Ship includes
-`deploy-commands.sh`. With `--no-env`, provision runtime settings on the
-destination. [Build, transfer, and deploy an app release](docs/deployment.md)
+`deploy-commands.sh`. [Build, transfer, and deploy an app release](docs/deployment.md)
 
-## HTTPS and reverse proxies
+### CI/CD
+
+Build the artifact on a runner with Docker and Compose, validate the folder
+against the shared release contract, and follow its generated deployment
+instructions on the destination.
+
+<a id="https-and-reverse-proxies"></a>
+
+## HTTPS / TLS
 
 Use an HTTPS reverse proxy for public deployments. Create a Docker network for
 it and set `externalNetwork` in `ship.json`. Ship attaches HTTP endpoints to
 that network. Set `APP_URL` to the public HTTPS URL in `.env.production` and
 configure the app's allowed hosts, forwarded headers, and WebSocket settings
 as needed. [Reverse proxy and deployment setup](docs/deployment.md#https-and-external-networks)
+
+## Backing up data volumes
+
+Keep backups of database and other persistent volumes before running
+`ship down --volumes` or changing providers. Use the database's own backup
+and restore tools for live data. A portable release carries images and
+configuration. Back up and move data separately. [Volumes and data](docs/deployment.md#volumes-and-data)
 
 ## Development files and volumes
 
@@ -226,16 +253,16 @@ Use a distinct project name and host ports for each checkout you run at the
 same time. In the publishing wizard, select port `0` to let Docker choose an
 available host port. Find the assigned port in `ship up` or `ship ps`.
 
-Keep backups of database and other persistent volumes before running
-`ship down --volumes` or changing providers. Use the database's own backup
-and restore tools for live data. A portable release carries images and
-configuration. Back up and move data separately. [Volumes and data](docs/deployment.md#volumes-and-data)
+## Customizing the stack
+
+Put development overrides in `docker-compose.override.yml` and portable
+production overrides in `docker-compose.production.override.yml`. Keep
+generated Compose files reproducible from `ship.json` and these overrides.
 
 ## Extending Ship
 
-Add app-specific Docker settings in `docker-compose.override.yml` or
-`docker-compose.production.override.yml`. For reusable service definitions,
-register a trusted Ruby file in `extensions`. [Service extensions](docs/extensions.md)
+Register reusable service definitions in a trusted Ruby file listed in
+`extensions`. [Service extensions](docs/extensions.md)
 
 ## Architecture
 
